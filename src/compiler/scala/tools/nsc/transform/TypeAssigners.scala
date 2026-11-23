@@ -150,6 +150,9 @@ trait TypeAssigners { self: TypingTransformers =>
         val pre = if (sym.isTopLevel) sym.owner.thisType else NoPrefix
         stabilized(tree setType pre.memberType(sym), pre, qualMode, pt)
 
+      case sel @ Select(qual, _) if isRootPackageRef(qual) =>
+        typedCore(rootSelection(sel), pt, qualMode)
+
       case sel @ Select(qual, _) =>
         typedSelect(sel, typedQualifier(qual), qualMode, pt)
 
@@ -279,16 +282,16 @@ trait TypeAssigners { self: TypingTransformers =>
       case templ @ Template(parents, _, body) =>
         val clazz = currentOwner
         val body1 = atOwner(templ, clazz) {
-          body mapConserve { stat =>
+          dropEmpty(body mapConserve { stat =>
             if (stat.isDef) typed(stat, WildcardType)
             else atOwner(stat, templ.symbol)(typed(stat, WildcardType))
-          }
+          })
         }
         treeCopy.Template(templ, parents, noSelfType, body1) setType clazz.tpe_*
 
       case pdef @ PackageDef(pid, stats) =>
         val pid1 = typedQualifier(pid).asInstanceOf[RefTree]
-        val stats1 = atOwner(pdef, pdef.symbol)(stats mapConserve (stat => typed(stat, WildcardType)))
+        val stats1 = atOwner(pdef, pdef.symbol)(typedStats(stats))
         treeCopy.PackageDef(pdef, pid1, stats1) setType NoType
 
       case fun @ Function(vparams, body) if !phase.erasedTypes =>
@@ -308,6 +311,15 @@ trait TypeAssigners { self: TypingTransformers =>
       case _ =>
         fallback(tree, pt, "core-" + tree.getClass.getSimpleName)
     }
+
+    /** Is `qual`, the qualifier of a selection, `_root_`? */
+    protected final def isRootPackageRef(qual: Tree): Boolean = qual match {
+      case id: Ident => id.symbol.isRootPackage
+      case _         => false
+    }
+
+    /** `_root_.x` as `x`, as `Typer.typedSelect` retypes it; erasure would make `_root_` an application. */
+    protected final def rootSelection(sel: Select): Ident = treeCopy.Ident(sel, sel.name).clearType()
 
     /** `sel` on its typed qualifier `qual1`: `Typer.typedSelect`. */
     protected final def typedSelect(sel: Select, qual1: Tree, qualMode: Boolean, pt: Type): Tree = {
@@ -390,6 +402,9 @@ trait TypeAssigners { self: TypingTransformers =>
 
     /** `ta` with its typed function: instantiates the polymorphic type. */
     protected final def typedTypeApply(ta: TypeApply, pt: Type): Tree = ta.fun.tpe match {
+      case _ if ta.args.exists(_.tpe eq null) =>
+        // A type argument other than a `TypeTree` (`preErase` leaves those untyped): the typer types it.
+        fallback(ta, pt, "TypeApply-untyped-arg")
       case PolyType(tparams, restpe) if tparams.nonEmpty && sameLength(tparams, ta.args) =>
         ta setType restpe.instantiateTypeParams(tparams, ta.args.map(_.tpe))
       case _ =>
@@ -412,7 +427,11 @@ trait TypeAssigners { self: TypingTransformers =>
     }
 
     private def typedStats(stats: List[Tree]): List[Tree] =
-      stats mapConserve (stat => typed(stat, WildcardType))
+      dropEmpty(stats mapConserve (stat => typed(stat, WildcardType)))
+
+    /** Without the `EmptyTree`s that erasure leaves for the type definitions it removes. */
+    private def dropEmpty(stats: List[Tree]): List[Tree] =
+      if (stats.exists(_ eq EmptyTree)) stats.filterNot(_ eq EmptyTree) else stats
 
     private def typedCases(cases: List[CaseDef], pattpe: Type, pt: Type): List[CaseDef] =
       cases mapConserve { cdef =>
