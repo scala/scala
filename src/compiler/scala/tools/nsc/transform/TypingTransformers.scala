@@ -120,8 +120,8 @@ trait TypingTransformers extends TypeAssigners {
 
     @inline override final def atOwner[A](owner: Symbol)(trans: => A): A = atOwner(curTree, owner)(trans)
 
-    /** `trans` with `owner` (and `tree`) entered; the work is in `enterOwner` and `exitOwner`. */
-    def atOwner[A](tree: Tree, owner: Symbol)(trans: => A): A = {
+    /** `trans` with `owner` entered; `@inline final` so that call sites allocate no closure for `trans`. */
+    @inline final def atOwner[A](tree: Tree, owner: Symbol)(trans: => A): A = {
       val i = enterOwner(tree, owner)
       try trans finally exitOwner(i)
     }
