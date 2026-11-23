@@ -19,7 +19,7 @@ import scala.collection.mutable
 /** A base class for transforms.
  *  A transform contains a compiler phase which applies a tree transformer.
  */
-trait TypingTransformers {
+trait TypingTransformers extends TypeAssigners {
 
   val global: Global
   import global._
@@ -32,7 +32,7 @@ trait TypingTransformers {
   /** A transformer whose typer's context follows the owners it enters, made only when `localTyper` is read: most
    *  definitions are transformed without typing anything.
    */
-  abstract class TypingTransformer(initLocalTyper: global.analyzer.Typer) extends OwnerStackTransformer {
+  abstract class TypingTransformer(initLocalTyper: global.analyzer.Typer) extends TypeAssigner {
     /** A transformer whose root typer for `unit` is made when it is first needed. */
     def this(unit: CompilationUnit) = {
       this(null: analyzer.Typer)
@@ -56,6 +56,13 @@ trait TypingTransformers {
       if (materialized < frames) materialize()
       _localTyper = typer
     }
+
+    /** The owner of `localTyper`'s context, without making it. */
+    override protected def enclosingOwner: Symbol =
+      if (materialized < frames) frameOwners(frames - 1)
+      else if (_localTyper eq null) rootMirror.RootClass
+      else _localTyper.context.owner
+    override protected def fallbackTyper(why: String): analyzer.Typer = localTyper
 
     /** The typer to start from, made when first needed if the transformer was given none. */
     protected def initialTyper(): analyzer.Typer = newRootLocalTyper(rootUnit)
@@ -101,9 +108,7 @@ trait TypingTransformers {
     }
   }
 
-  /** A transformer that keeps a stack of the trees and owners it has entered, with no typing context.
-   *  `TypingTransformer` makes contexts for its frames.
-   */
+  /** A transformer that tracks the trees and owners it has entered, with no typing context. */
   abstract class OwnerStackTransformer extends AstTransformer {
     // The frames entered by `atOwner`, and the owner before frame `i` was entered, restored when it exits.
     protected[this] var frameTrees  = new Array[Tree](16)
