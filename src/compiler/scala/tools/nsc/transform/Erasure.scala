@@ -1025,8 +1025,10 @@ abstract class Erasure extends InfoTransform
       new EnterBridges(unit, lambdaClass).computeAndEnter()
     }
 
-    /**  Rewrite trees, at phase erasure, before they are retyped with erased types.
-     *   This entails the following:
+    /** Erases a unit in one traversal: pre-erases each tree on entry and assigns its erased type on exit, falling
+     *  back to `localTyper`, an `Eraser`, where the assigner cannot. Must be created and run `exitingErasure`.
+     *
+     *  Pre-erasure (`preErase`) rewrites a tree before it is typed with erased types:
      *
      *   - Remove all type parameters in class and method definitions.
      *   - Remove all abstract and alias type definitions (the assigner drops the empty trees left in
@@ -1039,9 +1041,9 @@ abstract class Erasure extends InfoTransform
      *   - Remove all instance creations new C(arg) where C is an inlined class.
      *   - Reset all other type attributes to null, thus enforcing a retyping.
      *
-     *   `transform` pre-erases a whole subtree.
+     *  `transform` pre-erases a whole subtree; the erasure pass itself is `typed`.
      */
-    class PreEraseTransformer(initLocalTyper: analyzer.Typer) extends TypingTransformer(initLocalTyper) {
+    final class ErasureRetyper(root: Tree) extends TypingTransformer(null: analyzer.Typer) {
       // Work around some incomplete path unification :( there are similar casts in SpecializeTypes
       def context: Context = localTyper.context.asInstanceOf[Context]
 
@@ -1483,13 +1485,7 @@ abstract class Erasure extends InfoTransform
       def preEraseChildren(tree: Tree): Tree = enteringErasure(super.transform(tree))
 
       override def transform(tree: Tree): Tree = preEraseTree(tree, deep = true)
-    }
 
-    /** Erases a unit in one traversal: pre-erases each tree on entry and assigns its erased type on exit, falling
-     *  back to `localTyper`, an `Eraser`, where the assigner cannot. Must be created and run `exitingErasure`.
-     */
-    final class ErasureRetyper(root: Tree)
-        extends PreEraseTransformer(null) {
       // The root context's tree is the unit's, as for the `Eraser` that typed the unit before.
       override protected def initialTyper(): analyzer.Typer = newTyper(rootContextPostTyper(unit, root)).asInstanceOf[global.analyzer.Typer]
       // Types the trees that adaptation synthesises, which `typed` here would erase again.
