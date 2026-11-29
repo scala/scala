@@ -1,0 +1,30 @@
+bounded(): 0
+bounded[Nothing](): 0
+bounded(null): 1
+bounded(Nil: _*): 0
+bounded(Seq(): _*): 0
+bounded(Seq.empty[String]: _*): 0
+bounded("a", sb): 2
+bounded(Seq("a", sb): _*): 2
+intersection("s"): 0
+intersection("s", Nil: _*): 0
+intersection("s", 1, 2): 2
+unbounded(): 0
+unbounded(Nil: _*): 0
+primitive(): 0
+primitive(Nil: _*): 0
+list(): 0
+list(Nil: _*): 0
+enumeration(): 0
+enumeration(Nil: _*): 0
+enumeration(SECONDS): 1
+enumeration(Seq(SECONDS): _*): 1
+EnumSet.of(SECONDS, Nil: _*): [SECONDS]
+EnumSet.of(SECONDS, Seq(): _*): [SECONDS]
+EnumSet.of(SECONDS, Seq(MINUTES): _*): [SECONDS, MINUTES]
+new C[String].bounded(): 0
+new C[Nothing].bounded(): 0
+new C[Nothing].bounded(Nil: _*): 0
+viaTypeParam: 0
+S.s(): 0
+V.callScala: 1
