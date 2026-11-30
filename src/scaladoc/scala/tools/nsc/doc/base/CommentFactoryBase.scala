@@ -176,7 +176,7 @@ trait CommentFactoryBase { this: MemberLookupBase =>
     val url = s"(?:${quotedUrl('"')}|${quotedUrl('\'')})"
 
     val urlAttr   = raw"(?i:href|src)\s*=\s*$url"
-    val plainAttr = raw"(?i:alt|title|class|style|id|name|width|height|align|valign|colspan|rowspan|border|target)\s*=\s*$anyValue"
+    val plainAttr = raw"(?i:alt|title|class|style|width|height|align|valign|colspan|rowspan|border|target)\s*=\s*$anyValue"
     raw"\s+(?:$urlAttr|$plainAttr)"
   }
 
@@ -1032,6 +1032,7 @@ trait CommentFactoryBase { this: MemberLookupBase =>
     }
 
     def link(): Inline = {
+      // Only lower-case schemes make a URL. `[[JavaScript:...]]` is resolved as a member link instead.
       val SchemeUri = """(([a-z]+):.*)""".r
       jump("[[")
       val parens = 2 + repeatJump('[')

@@ -26,6 +26,7 @@ object Test extends ScaladocModelTest {
       * <i><script>alert(1)</script></i>
       * MARK<img src=x onerror="alert(1)">MARK
       * {@code <img src=x onerror="alert(1)">}
+      * <a id="dot1">digraph</a> <span name="x">y</span>
       */
     def badTags = 1
 
@@ -44,7 +45,7 @@ object Test extends ScaladocModelTest {
     /** [[https://example.com ok]] */
     def goodLinks = 1
 
-    /** [[javascript:alert(1) js]] [[data:text/html,x]] */
+    /** [[javascript:alert(1) js]] [[data:text/html,x]] [[JavaScript:alert(1) js]] */
     def badLinks = 1
   }
   """.replace("MARK", "\u000E") // the marker Scaladoc uses internally for safe tags
@@ -55,7 +56,7 @@ object Test extends ScaladocModelTest {
     for (m <- List("goodTags", "badTags", "badSplitTag", "badCodeSplitTag", "goodLinks", "badLinks")) {
       println(s"$m:")
       val c = t._method(m).comment.get
-      println(c.body)
+      println(c.body.toString.replaceAll("@[0-9a-f]+", "")) // unresolved member links print a hash code
       c.valueParams.values.foreach(println)
     }
   }

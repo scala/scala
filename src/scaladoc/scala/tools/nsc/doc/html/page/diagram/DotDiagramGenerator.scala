@@ -263,8 +263,9 @@ class DotDiagramGenerator(settings: doc.Settings) extends DiagramGenerator {
   }
 
   private def nodeAttrString(attributes: Map[String, String]) = {
-    // escape HTML characters in node names
-    def escape(name: String) = name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    // Escape HTML characters in node names, and quotes and backslashes that could end a dot string.
+    def escape(name: String) =
+      name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("\\", "&#92;")
     attributes.map{ case (key, value) => s"""$key="${escape(value)}"""" }.mkString("[", ", ", "]")
   }
 

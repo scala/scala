@@ -19,6 +19,7 @@ Body(List(Paragraph(Chain(List(Summary(Chain(List(Text(<img src=x onerror="alert
 ), HtmlTag(<i>&lt;script&gt;alert(1)&lt;/script&gt;</i>), Text(
 ), Text(<img src=x onerror="alert(1)">), Text(
 ), HtmlTag(<code>&lt;img src=x onerror="alert(1)"&gt;</code>), Text(
+), Text(<a id="dot1">digraph), HtmlTag(</a>), Text( <span name="x">y), HtmlTag(</span>), Text(
 ), Text()))))))))
 badSplitTag:
 Body(List(Paragraph(Chain(List(Summary(Text(A tag split by a section:
@@ -30,5 +31,5 @@ Body(List(Paragraph(Chain(List(Summary(Text(A tag split by the end of a code blo
 goodLinks:
 Body(List(Paragraph(Chain(List(Summary(Link(https://example.com,Text(ok))))))))
 badLinks:
-Body(List(Paragraph(Chain(List(Summary(Chain(List(Text(js), Text( ), Text(data:text/html,x)))))))))
+Body(List(Paragraph(Chain(List(Summary(Chain(List(Text(js), Text( ), Text(data:text/html,x), Text( ), scala.tools.nsc.doc.base.MemberLookupBase$$anon$1))))))))
 Done.
