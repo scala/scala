@@ -91,20 +91,17 @@ abstract class SpecializeTypes extends InfoTransform with TypingTransformers {
    *  whether a call is rewritten to the overload would depend on the order of the units: a class defined in a later unit
    *  that nothing has forced yet would appear to have no overloads.
    *
-   *  The info is forced only when the method could have overloads: when it mentions specialized type variables, or
-   *  when its class or a base class has specialized type parameters. Forcing the info of any other class would
-   *  needlessly complete all of its members, which for a class unpickled from TASTy can report errors for members
-   *  the program never uses.
+   *  The info is forced only when the info transform could add overloads to the class (`mayNeedSpecialization`).
+   *  Forcing the info of any other class would needlessly complete all of its members, which for a class unpickled
+   *  from TASTy can report errors for members the program never uses.
    */
   private object overloads {
     private val map = perRunCaches.newMap[Symbol, List[Overload]]() withDefaultValue Nil
     def add(method: Symbol, om: Overload): Unit = map(method) ::= om
     def apply(method: Symbol): List[Overload] = {
-      if (mayHaveOverloads(method)) method.owner.info
+      val owner = method.owner
+      if (owner.isClass && !owner.isJavaDefined && enteringSpecialize(mayNeedSpecialization(owner))) owner.info
       map(method)
-    }
-    private def mayHaveOverloads(method: Symbol): Boolean = enteringSpecialize {
-      specializedTypeVars(method).nonEmpty || method.owner.baseClasses.exists(hasSpecializedParams)
     }
   }
 
@@ -1319,12 +1316,13 @@ abstract class SpecializeTypes extends InfoTransform with TypingTransformers {
    *  a signature is completed.
    */
   private def mayNeedSpecialization(clazz: Symbol): Boolean =
-    typeEnv(clazz).nonEmpty || clazz.info.baseClasses.exists { bc =>
+    mayNeedSpecializationCache.getOrElseUpdate(clazz, typeEnv(clazz).nonEmpty || clazz.info.baseClasses.exists { bc =>
       declaresSpecialized.getOrElseUpdate(bc,
         !(bc.isJavaDefined || bc.isScala3Defined) && (
           bc.typeParams.exists(_.isSpecialized) ||
             bc.info.decls.exists(m => m.isMethod && enteringTyper(m.typeParams.exists(_.isSpecialized)))))
-    }
+    })
+  private val mayNeedSpecializationCache = perRunCaches.newAnyRefMap[Symbol, Boolean]()
 
   /** Type transformation. It is applied to all symbols, compiled or loaded.
    *  If it is a 'no-specialization' run, it is applied only to loaded symbols.
