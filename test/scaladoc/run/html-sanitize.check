@@ -4,6 +4,7 @@ Body(List(Paragraph(Chain(List(Summary(Chain(List(HtmlTag(<img src='http://examp
 ), HtmlTag(<a href="https://example.com/?x=1&y=2">absolute</a>), Text(
 ), HtmlTag(<br/>), Text(
 ), HtmlTag(<b><i>ab</i> bab</b>), Text(
+), HtmlTag(<span style="color:#f00; Font-Weight: bold;">styled</span>), Text(
 ), Text()))))))))
 badTags:
 Body(List(Paragraph(Chain(List(Summary(Chain(List(Text(<img src=x onerror="alert(1)">
@@ -20,6 +21,9 @@ Body(List(Paragraph(Chain(List(Summary(Chain(List(Text(<img src=x onerror="alert
 ), Text(<img src=x onerror="alert(1)">), Text(
 ), HtmlTag(<code>&lt;img src=x onerror="alert(1)"&gt;</code>), Text(
 ), Text(<a id="dot1">digraph), HtmlTag(</a>), Text( <span name="x">y), HtmlTag(</span>), Text(
+), Text(<a href="x.html" style="position:fixed;width:100%">overlay), HtmlTag(</a>), Text(
+), Text(<span style="color:red), HtmlTag(&#59;), Text(position), HtmlTag(&#58;), Text(fixed">entities), HtmlTag(</span>), Text(
+), Text(<span style="background-color:url(x.png)">url), HtmlTag(</span>), Text(
 ), Text()))))))))
 badSplitTag:
 Body(List(Paragraph(Chain(List(Summary(Text(A tag split by a section:

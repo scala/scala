@@ -175,9 +175,19 @@ trait CommentFactoryBase { this: MemberLookupBase =>
     }
     val url = s"(?:${quotedUrl('"')}|${quotedUrl('\'')})"
 
+    // Styles may set colours, borders and sizes, but not position elements or load URLs.
+    // Without parentheses, escapes or entities, a value cannot hide `url(...)` or another declaration.
+    val styleDecl = {
+      val property = "color|background-color|border|border-collapse|width|height|padding|text-align|" +
+        "vertical-align|white-space|text-decoration|font-family|font-size|font-style|font-weight"
+      raw"""\s*(?:(?i:$property)\s*:[^;:()\\"'<>&]*)?"""
+    }
+    val style = raw"""(?:"$styleDecl(?:;$styleDecl)*"|'$styleDecl(?:;$styleDecl)*')"""
+
     val urlAttr   = raw"(?i:href|src)\s*=\s*$url"
-    val plainAttr = raw"(?i:alt|title|class|style|width|height|align|valign|colspan|rowspan|border|target)\s*=\s*$anyValue"
-    raw"\s+(?:$urlAttr|$plainAttr)"
+    val styleAttr = raw"(?i:style)\s*=\s*$style"
+    val plainAttr = raw"(?i:alt|title|class|width|height|align|valign|colspan|rowspan|border|target)\s*=\s*$anyValue"
+    raw"\s+(?:$urlAttr|$styleAttr|$plainAttr)"
   }
 
   /** Safe HTML tags that can be kept. */

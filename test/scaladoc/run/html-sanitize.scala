@@ -10,6 +10,7 @@ object Test extends ScaladocModelTest {
       * <a href="https://example.com/?x=1&y=2">absolute</a>
       * <br/>
       * <b><i>ab</i> bab</b>
+      * <span style="color:#f00; Font-Weight: bold;">styled</span>
       */
     def goodTags = 1
 
@@ -27,6 +28,9 @@ object Test extends ScaladocModelTest {
       * MARK<img src=x onerror="alert(1)">MARK
       * {@code <img src=x onerror="alert(1)">}
       * <a id="dot1">digraph</a> <span name="x">y</span>
+      * <a href="x.html" style="position:fixed;width:100%">overlay</a>
+      * <span style="color:red&#59;position&#58;fixed">entities</span>
+      * <span style="background-color:url(x.png)">url</span>
       */
     def badTags = 1
 
