@@ -1,3 +1,6 @@
+ill-nested-await.scala:11: error: `await` must be enclosed in an `async` block
+     await[Any](f(null))
+     ^
 ill-nested-await.scala:17: error: await must not be used under a nested method.
     async { foo(0)(await(f(0))) }
                    ^
@@ -40,7 +43,4 @@ ill-nested-await.scala:82: error: await must not be used under a synchronized ca
 ill-nested-await.scala:82: error: await must not be used under a synchronized call.
     async { lock.synchronized { await(f(1)) + await(f(2)) } }
                                               ^
-ill-nested-await.scala:11: error: `await` must be enclosed in an `async` block
-     await[Any](f(null))
-     ^
 15 errors

@@ -181,6 +181,25 @@ class AnnotationDrivenAsyncTest {
 
 
   @Test
+  def testExternalFsmCapturesParam(): Unit = {
+    val code = """
+       |import scala.tools.nsc.async.{autoawait, customAsync}
+       |
+       |object Test {
+       |  def test: Any = t2("abc")
+       |  @customAsync
+       |  def t2(s: String): Any = {
+       |    val x = reverse(s)
+       |    (x, s)
+       |  }
+       |  @autoawait def reverse(a: String) = a.reverse
+       |}
+       |
+       |""".stripMargin
+    assertEquals(("cba", "abc"), run(code))
+  }
+
+  @Test
   def testLocalModule(): Unit = {
     val code = """
       |import scala.tools.nsc.async.{autoawait, customAsync}

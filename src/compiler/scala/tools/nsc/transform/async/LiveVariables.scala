@@ -94,7 +94,8 @@ trait LiveVariables extends ExprBuilder {
 
         override def synchronizedCall(arg: Tree): Unit = capturingCheck(arg)
 
-        override def function(function: Function): Unit = capturingCheck(function)
+        // `UseFields` reads the fields that a function refers to when the function is created
+        override def function(function: Function): Unit = super[Traverser].traverse(function)
         override def function(expandedFunction: ClassDef): Unit = capturingCheck(expandedFunction)
       }
 
