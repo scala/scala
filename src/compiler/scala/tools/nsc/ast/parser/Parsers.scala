@@ -1704,17 +1704,24 @@ self =>
       case WHILE =>
         def parseWhile = {
           val start = in.offset
-          atPos(in.skipToken()) {
+          val parsed = atPos(in.skipToken()) {
             val cond = condExpr()
             newLinesOpt()
             val body = expr()
             makeWhile(start, cond, body)
           }
+          parsed match {
+            case LabelDef(_, _, If(_, loopBody, _)) =>
+              // its range covers the condition, so it must not be opaque
+              loopBody.setPos(loopBody.pos.makeTransparent)
+            case _ =>
+          }
+          parsed
         }
         parseWhile
       case DO =>
         def parseDo = {
-          atPos(in.skipToken()) {
+          val parsed = atPos(in.skipToken()) {
             val lname: Name = freshTermName(nme.DO_WHILE_PREFIX)
             val body = expr()
             if (isStatSep) in.nextToken()
@@ -1722,6 +1729,13 @@ self =>
             val cond = condExpr()
             makeDoWhile(lname.toTermName, body, cond)
           }
+          parsed match {
+            case LabelDef(_, _, Block(_, loopTest)) =>
+              // its range covers the body, so it must not be opaque
+              loopTest.setPos(loopTest.pos.makeTransparent)
+            case _ =>
+          }
+          parsed
         }
         parseDo
       case FOR =>

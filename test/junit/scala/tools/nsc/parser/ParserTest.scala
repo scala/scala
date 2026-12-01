@@ -1019,40 +1019,40 @@ class ParserTest extends BytecodeTesting {
     check("while (c) x",
       "LabelDef(while (c) x)",
       "If(while (c) x)",
-      "Block(while (c) x)")
+      "transparent Block(while (c) x)")
     check("while (c) (x)",
       "LabelDef(while (c) (x))",
       "If(while (c) (x))",
-      "Block(while (c) (x)")
+      "transparent Block(while (c) (x)")
     check("while (c) { x }",
       "LabelDef(while (c) { x })",
       "If(while (c) { x })",
-      "Block(while (c) { x)")
+      "transparent Block(while (c) { x)")
     check("while (c) { x; y }",
       "LabelDef(while (c) { x; y })",
       "If(while (c) { x; y })",
-      "Block(while (c) { x; y })",
+      "transparent Block(while (c) { x; y })",
       "Block({ x; y })")
     check("while (true) {}",
       "LabelDef(while (true) {})",
       "If(while (true) {})",
-      "Block(while (true) {})")
+      "transparent Block(while (true) {})")
     check("while (\n  c &&\n  d) x",
       "LabelDef(while (\n  c &&\n  d) x)",
       "If(while (\n  c &&\n  d) x)",
-      "Block(while (\n  c &&\n  d) x)")
+      "transparent Block(while (\n  c &&\n  d) x)")
     check("while (c)\n  x\n",
       "LabelDef(while (c)\n  x)",
       "If(while (c)\n  x)",
-      "Block(while (c)\n  x)")
+      "transparent Block(while (c)\n  x)")
     check("{ while (c) x; y }",
       "LabelDef(while (c) x)",
       "If(while (c) x)",
-      "Block(while (c) x)")
+      "transparent Block(while (c) x)")
     check("while (List(c).exists(a => a)) x",
       "LabelDef(while (List(c).exists(a => a)) x)",
       "If(while (List(c).exists(a => a)) x)",
-      "Block(while (List(c).exists(a => a)) x)")
+      "transparent Block(while (List(c).exists(a => a)) x)")
   }
 
   @Test
@@ -1062,7 +1062,7 @@ class ParserTest extends BytecodeTesting {
     check("while (c) <a/>",
       "LabelDef(while (c) <a/>)",
       "If(while (c) <a/>)",
-      "Block(while (c) <a/>)")
+      "transparent Block(while (c) <a/>)")
   }
 
   @Test
@@ -1072,32 +1072,32 @@ class ParserTest extends BytecodeTesting {
     check("do x while (c)",
       "LabelDef(do x while (c))",
       "Block(do x while (c))",
-      "If(do x while (c)")
+      "transparent If(do x while (c)")
     check("do (x) while (c)",
       "LabelDef(do (x) while (c))",
       "Block(do (x) while (c))",
-      "If(do (x) while (c)")
+      "transparent If(do (x) while (c)")
     check("do { x; y } while (c)",
       "LabelDef(do { x; y } while (c))",
       "Block(do { x; y } while (c))",
       "Block({ x; y })",
-      "If(do { x; y } while (c)")
+      "transparent If(do { x; y } while (c)")
     check("do {} while (true)",
       "LabelDef(do {} while (true))",
       "Block(do {} while (true))",
-      "If(do {} while (true)")
+      "transparent If(do {} while (true)")
     check("do x; while (c)",
       "LabelDef(do x; while (c))",
       "Block(do x; while (c))",
-      "If(do x; while (c)")
+      "transparent If(do x; while (c)")
     check("do\n  x\nwhile (\n  c\n)",
       "LabelDef(do\n  x\nwhile (\n  c\n))",
       "Block(do\n  x\nwhile (\n  c\n))",
-      "If(do\n  x\nwhile (\n  c)")
+      "transparent If(do\n  x\nwhile (\n  c)")
     check("{ do x while (c); y }",
       "LabelDef(do x while (c))",
       "Block(do x while (c))",
-      "If(do x while (c)")
+      "transparent If(do x while (c)")
   }
 
   @Test
@@ -1107,24 +1107,24 @@ class ParserTest extends BytecodeTesting {
     check("while (c) while (d) x",
       "LabelDef(while (c) while (d) x)",
       "If(while (c) while (d) x)",
-      "Block(while (c) while (d) x)",
+      "transparent Block(while (c) while (d) x)",
       "LabelDef(while (d) x)",
       "If(while (d) x)",
-      "Block(while (d) x)")
+      "transparent Block(while (d) x)")
     check("while (c) do x while (d)",
       "LabelDef(while (c) do x while (d))",
       "If(while (c) do x while (d))",
-      "Block(while (c) do x while (d))",
+      "transparent Block(while (c) do x while (d))",
       "LabelDef(do x while (d))",
       "Block(do x while (d))",
-      "If(do x while (d)")
+      "transparent If(do x while (d)")
     check("do while (d) x while (c)",
       "LabelDef(do while (d) x while (c))",
       "Block(do while (d) x while (c))",
       "LabelDef(while (d) x)",
       "If(while (d) x)",
-      "Block(while (d) x)",
-      "If(do while (d) x while (c)")
+      "transparent Block(while (d) x)",
+      "transparent If(do while (d) x while (c)")
   }
 
   private val loops = List(
@@ -1154,7 +1154,7 @@ class ParserTest extends BytecodeTesting {
           case e: ValidateException => Some(e.getMessage)
         }
       for (loop <- loops)
-        assertEquals(s"$phaseName: $loop", Some("Overlapping trees"), validate(loop))
+        assertEquals(s"$phaseName: $loop", None, validate(loop))
     }
 
   @Test
@@ -1174,39 +1174,39 @@ class ParserTest extends BytecodeTesting {
           s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
       }
       check("while (c) x", "while",
-        "Block(while (c) x)")
+        "If(while (c) x)")
       check("while (c) x", "(c",
-        "Block(while (c) x)")
+        "If(while (c) x)")
       check("while (c) x", "c)",
-        "Block(while (c) x)")
+        "Ident(c)")
       check("while (c) x", " x",
-        "Block(while (c) x)")
+        "If(while (c) x)")
       check("while (c) x", "x",
         "Ident(x)")
       check("while (c && d) x", "d)",
-        "Block(while (c && d) x)")
+        "Ident(d)")
       check("while (c) { x }", "{",
-        "Block(while (c) { x)")
+        "If(while (c) { x })")
       check("while (c) { x }", "}",
         "If(while (c) { x })")
       check("while (c) while (d) x", "c)",
-        "Block(while (c) while (d) x)")
+        "Ident(c)")
       check("while (c) while (d) x", "d)",
-        "Block(while (d) x)")
+        "Ident(d)")
       check("do x while (c)", "do",
-        "If(do x while (c)")
+        "Block(do x while (c))")
       check("do x while (c)", "x",
-        "If(do x while (c)")
+        "Ident(x)")
       check("do x while (c)", "while",
-        "If(do x while (c)")
+        "Block(do x while (c))")
       check("do x while (c)", "c)",
         "Ident(c)")
       check("do x while (c)", ")",
         "Block(do x while (c))")
       check("do { x; y } while (c)", "y",
-        "If(do { x; y } while (c)")
+        "Ident(y)")
       check("do { x; y } while (c)", "}",
-        "If(do { x; y } while (c)")
+        "Block({ x; y })")
     }
 
   @Test
