@@ -260,31 +260,31 @@ class EtaExpansionTest extends RunTesting {
   @Test
   def sequenceArgumentCall(): Unit = {
     def load() = run("val f = varargs(Q.c(): _*) _; (Q.n, f(3), f(3), Q.n)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals((1, 6, 6, 1), load())
   }
 
   @Test
   def sequenceArgumentCallExpectedFunction(): Unit = {
     def load() = run("val f: Int => Int = varargs(Q.c(): _*); (Q.n, f(3), f(3), Q.n)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals((1, 6, 6, 1), load())
   }
 
   @Test
   def sequenceArgumentCallPolymorphic(): Unit = {
     def load() = run("val f = polyVarargs(Q.c(): _*) _; f(1)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals(2, load())
   }
 
   @Test
   def sequenceArgumentCallInMethod(): Unit = {
     def load() = run("def h(y: Int) = List(3).map(varargs(List(1, 2).map(i => i + y): _*)); h(1).head")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals(8, load())
   }
 
   @Test
   def sequenceArgumentArray(): Unit = {
     def load() = run("val f = varargs(Array(1, 2): _*) _; f(3)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals(6, load())
   }
 
   @Test
@@ -302,25 +302,25 @@ class EtaExpansionTest extends RunTesting {
   @Test
   def sequenceArgumentInTwoClauses(): Unit = {
     def load() = run("val f = varargs2(Q.c(): _*)(Q.c(): _*) _; (Q.n, f(3), f(3), Q.n)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals((2, 9, 9, 2), load())
   }
 
   @Test
   def sequenceArgumentVarargsClauseLeft(): Unit = {
     def load() = run("val f = varargs2(Q.c(): _*) _; f(Seq(4, 5))(3)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals(15, load())
   }
 
   @Test
   def sequenceArgumentAfterArguments(): Unit = {
     def load() = run("val f = mixedVarargs({ M.n += 1; 1 }, { M.n *= 5; 2 }, { M.n += 2; List(3) }: _*) _; (M.n, f(4), M.n)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals((7, 10, 7), load())
   }
 
   @Test
   def sequenceArgumentAfterByName(): Unit = {
     def load() = run("val f = byNameVarargs({ M.n += 1; 1 }, { M.n += 2; List(2) }: _*) _; (M.n, f(3), M.n)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals((2, 6, 3), load())
   }
 
   @Test
@@ -344,7 +344,7 @@ class EtaExpansionTest extends RunTesting {
   @Test
   def sequenceArgumentBlockWithValOfCall(): Unit = {
     def load() = run("val f = varargs({ val t = Q.c(); t }: _*) _; (Q.n, f(3), f(3), Q.n)")
-    assertEquals("such annotations are only allowed in arguments to *-parameters", load())
+    assertEquals((1, 6, 6, 1), load())
   }
 
   @Test

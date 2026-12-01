@@ -96,6 +96,10 @@ trait EtaExpansion { self: AbstractAnalyzer =>
           val params = fn.tpe.params // liftoutPrefix may clear the type of fn
           val liftedFn = liftoutPrefix(fn) // scala/bug#11465: lift fn before args
           val newArgs = treeInfo.mapMethodParamsAndArgs(params, args) {
+            // `: _*` is valid only as an argument, so it stays at the call
+            case (_, arg @ treeInfo.WildcardStarArg(expr)) =>
+              val newExpr = liftout(expr, byName = false)
+              if (newExpr eq expr) arg else gen.wildcardStar(newExpr)
             case (param, arg) =>
               liftout(arg, definitions.isByNameParamType(param.tpe))
           }
