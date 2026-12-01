@@ -6,6 +6,7 @@ import org.junit.runners.JUnit4
 import org.junit.Assert._
 
 import scala.reflect.internal.util.{FreshNameCreator, Position}
+import scala.tools.nsc.reporters.StoreReporter
 import scala.tools.testkit.{BytecodeTesting, Compiler}
 
 @RunWith(classOf[JUnit4])
@@ -45,6 +46,302 @@ class ParserTest extends BytecodeTesting {
     val List(x, y) = unit.body.collect { case vd : ValDef => vd }.takeRight(2)
     assertEquals("var y: Int = 42", codeOf(y.pos))
     assertEquals("var x: Int = _", codeOf(x.pos))
+  }
+
+  /** The kind and the position of each definition, match and typed expression in `tree`. */
+  private def definitionTrees(compiler: Compiler)(
+      tree: compiler.global.Tree): List[(String, Position)] = {
+    import compiler.global._
+    tree.collect {
+      case t @ (_: ValDef | _: Match | _: Typed) if t.pos.isDefined => (t.productPrefix, t.pos)
+    }
+  }
+
+  private def parseDefinitions(compiler: Compiler, code: String): List[(String, Position)] = {
+    val run = compiler.newRun()
+    run.compileSources(compiler.global.newSourceFile(code) :: Nil)
+    definitionTrees(compiler)(run.units.toList.head.body)
+  }
+
+  private def rangesOfDefinitions(code: String, positions: List[(String, Position)]): List[String] =
+    positions.collect {
+      case (kind, pos) if pos.isRange => s"$kind(${code.substring(pos.start, pos.end)})"
+    }
+
+  private def checkDefinition(definition: String, expected: String*): Unit = {
+    val code = s"object O { $definition }"
+    val positions = parseDefinitions(compiler, code)
+    assertFalse(compiler.global.reporter.hasErrors)
+    assertEquals(expected.toList, rangesOfDefinitions(code, positions))
+  }
+
+  @Test
+  def rangePosOfPatternDefinition(): Unit = {
+    checkDefinition("val (a, b) = t",
+      "ValDef((a, b) = t)",
+      "Match((a, b) = t)",
+      "ValDef(val (a, b) = t)", "ValDef(val (a, b) = t)")
+    checkDefinition("val (a, b) = (t)",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
+    checkDefinition("val (a, b) = ( t )",
+      "ValDef((a, b) = ( t)",
+      "Match((a, b) = ( t)",
+      "ValDef(val (a, b) = ( t ))", "ValDef(val (a, b) = ( t ))")
+    checkDefinition("val (a, b) = ((t))",
+      "ValDef((a, b) = ((t)",
+      "Match((a, b) = ((t)",
+      "ValDef(val (a, b) = ((t)))", "ValDef(val (a, b) = ((t)))")
+    checkDefinition("val (a, b) = (t, u)",
+      "ValDef((a, b) = (t, u))",
+      "Match((a, b) = (t, u))",
+      "ValDef(val (a, b) = (t, u))", "ValDef(val (a, b) = (t, u))")
+    checkDefinition("val (a, b) = { t }",
+      "ValDef((a, b) = { t)",
+      "Match((a, b) = { t)",
+      "ValDef(val (a, b) = { t })", "ValDef(val (a, b) = { t })")
+    checkDefinition("val (a, b) = { t; u }",
+      "ValDef((a, b) = { t; u })",
+      "Match((a, b) = { t; u })",
+      "ValDef(val (a, b) = { t; u })", "ValDef(val (a, b) = { t; u })")
+  }
+
+  @Test
+  def rangePosOfPatternDefinitionWithOneVariable(): Unit = {
+    checkDefinition("val Some(x) = (e)",
+      "ValDef(val Some(x) = (e))",
+      "Match(Some(x) = (e)")
+    checkDefinition("val Some(x) = { e }",
+      "ValDef(val Some(x) = { e })",
+      "Match(Some(x) = { e)")
+  }
+
+  @Test
+  def rangePosOfPatternDefinitionWithoutVariables(): Unit = {
+    checkDefinition("val Some(_) = (e)",
+      "ValDef(val Some(_) = (e))",
+      "Match(Some(_) = (e)")
+    checkDefinition("val _ = (e)",
+      "ValDef(val _ = (e))",
+      "Match(_ = (e)")
+  }
+
+  @Test
+  def rangePosOfPatternDefinitionWithModifiers(): Unit = {
+    checkDefinition("var (a, b) = (t)",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(var (a, b) = (t))", "ValDef(var (a, b) = (t))")
+    checkDefinition("lazy val (a, b) = (t)",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(lazy val (a, b) = (t))", "ValDef(lazy val (a, b) = (t))")
+    checkDefinition("def f = { val (a, b) = (t); a }",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
+    checkDefinition("def f = { lazy val (a, b) = (t); a }",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(lazy val (a, b) = (t))", "ValDef(lazy val (a, b) = (t))")
+  }
+
+  @Test
+  def rangePosOfPatternDefinitionWithType(): Unit = {
+    checkDefinition("val (a, b): T = (t)",
+      "ValDef((a, b): T = (t)",
+      "Match((a, b): T = (t)",
+      "Typed(T = (t)",
+      "ValDef(val (a, b): T = (t))", "ValDef(val (a, b): T = (t))")
+    checkDefinition("val Some(x): Option[Int] = (e)",
+      "ValDef(val Some(x): Option[Int] = (e))",
+      "Match(Some(x): Option[Int] = (e)",
+      "Typed(Option[Int] = (e)")
+  }
+
+  @Test
+  def rangePosOfPatternDefinitionWithSeveralPatterns(): Unit =
+    checkDefinition("val (a, b), (c, d) = (t)",
+      "ValDef((a, b), (c, d) = (t)",
+      "Match((a, b), (c, d) = (t)",
+      "ValDef(val (a, b), (c, d) = (t))", "ValDef(val (a, b), (c, d) = (t))",
+      "ValDef((c, d) = (t)",
+      "Match((c, d) = (t)",
+      "ValDef(val (a, b), (c, d) = (t))", "ValDef(val (a, b), (c, d) = (t))")
+
+  @Test
+  def rangePosOfPatternDefinitionBeforeOtherCode(): Unit = {
+    checkDefinition("val (a, b) = (t) // comment\n",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
+    checkDefinition("val (a, b) = (t) /* comment */",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
+    checkDefinition("val (a, b) = (t)\n\n  def w = 1",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
+    checkDefinition("val (a, b) = (t); val z = 1",
+      "ValDef((a, b) = (t)",
+      "Match((a, b) = (t)",
+      "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))",
+      "ValDef(val z = 1)")
+    checkDefinition("val (a, b) = t\n\n  def w = 1",
+      "ValDef((a, b) = t)",
+      "Match((a, b) = t)",
+      "ValDef(val (a, b) = t)", "ValDef(val (a, b) = t)")
+  }
+
+  @Test
+  def rangePosOfPatternDefinitionAtEndOfFile(): Unit = {
+    val code = "val (a, b) = (t)"
+    compiler.newRun()
+    assertEquals(
+      List(
+        "ValDef((a, b) = (t)",
+        "Match((a, b) = (t)",
+        "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))"),
+      rangesOfDefinitions(code,
+        compiler.global.newUnitParser(code).parseStats().flatMap(definitionTrees(compiler)(_))))
+  }
+
+  @Test
+  def rangePosOfPatternDefinitionWithXml(): Unit = {
+    checkDefinition("val (a, b) = <a/>\n\n  def w = 1",
+      "ValDef((a, b) = <a/>)",
+      "Match((a, b) = <a/>)",
+      "ValDef(val (a, b) = <a/>)", "ValDef(val (a, b) = <a/>)")
+    checkDefinition("val (a, b) = <a/> /* comment */",
+      "ValDef((a, b) = <a/>)",
+      "Match((a, b) = <a/>)",
+      "ValDef(val (a, b) = <a/>)", "ValDef(val (a, b) = <a/>)")
+    checkDefinition("val (a, b) = (<a/>)",
+      "ValDef((a, b) = (<a/>)",
+      "Match((a, b) = (<a/>)",
+      "ValDef(val (a, b) = (<a/>))", "ValDef(val (a, b) = (<a/>))")
+  }
+
+  @Test
+  def rangePosOfVariableDefinition(): Unit = {
+    checkDefinition("val x = (e)",
+      "ValDef(val x = (e))")
+    checkDefinition("val x: Int = { e }",
+      "ValDef(val x: Int = { e })")
+    checkDefinition("val x, y = (e)",
+      "ValDef(val x, y = (e))", "ValDef(val x, y = (e))")
+    checkDefinition("var x: Int = _",
+      "ValDef(var x: Int = _)")
+  }
+
+  @Test
+  def rangePosOfPatternDefinitionWithoutRightSide(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = compilerArgs)
+    val code = "object O { val (a, b) = }"
+    val positions = parseDefinitions(compiler, code)
+    assertTrue(compiler.global.reporter.hasErrors)
+    assertEquals(
+      List(
+        "ValDef((a, b) = )",
+        "Match((a, b) = )",
+        "ValDef(val (a, b) =)", "ValDef(val (a, b) =)"),
+      rangesOfDefinitions(code, positions))
+  }
+
+  @Test
+  def rangePosOfSymbolOfPatternDefinition(): Unit = {
+    val compiler =
+      BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:typer -Yvalidate-pos:parser,typer")
+    def check(definition: String, expected: String): Unit = {
+      import compiler.global._
+      val code = s"class C(t: (Int, Int)) { $definition }"
+      val run = compiler.newRun()
+      run.compileSources(newSourceFile(code) :: Nil)
+      assertFalse(reporter.hasErrors)
+      assertEquals(List(expected), run.units.toList.head.body.collect {
+        case t: ValDef if t.symbol.isArtifact =>
+          code.substring(t.symbol.pos.start, t.symbol.pos.end)
+      })
+    }
+    check("val (a, b) = (t)",
+      "(a, b) = (t")
+    check("var (a, b) = { t }",
+      "(a, b) = { t")
+    check("val (a, b): (Int, Int) = (t)",
+      "(a, b): (Int, Int) = (t")
+    check("def f = { val (a, b) = (t); a }",
+      "(a, b) = (t")
+    check("def f = { lazy val (a, b) = (t); a }",
+      "(a, b) = (t")
+  }
+
+  @Test
+  def rangePosOfWarningOnImplicitPatternDefinition(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(
+      extraArgs = "-Ystop-after:typer -Yvalidate-pos:parser,typer -deprecation")
+    import compiler.global._
+    val code = "class C { def f = { implicit val Some(_) = (Option(1)); 1 } }"
+    compiler.newRun().compileSources(newSourceFile(code) :: Nil)
+    val List(pos) = reporter.asInstanceOf[StoreReporter].infos.toList.map(_.pos): @unchecked
+    assertEquals(
+      "Some(_) = (Option(1)",
+      code.substring(pos.start, pos.end))
+    assertEquals(code.indexOf("(_"), pos.point)
+  }
+
+  @Test
+  def treeAtEndOfPatternDefinition(): Unit = {
+    import compiler.global._
+    def check(definition: String, text: String, expected: String): Unit = {
+      val code = s"object O { def v = { $definition; 1 } }"
+      val run = compiler.newRun()
+      val src = newSourceFile(code)
+      run.compileSources(src :: Nil)
+      val end = code.indexOf(text) + text.length
+      val tree =
+        new Locator(rangePos(src, end - 1, end - 1, end)).locateIn(run.units.toList.head.body)
+      assertEquals(expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("val (a, b) = (t)", "= (t",
+      "Ident(t)")
+    check("val (a, b) = (t)", "= (t)",
+      "Block({ val (a, b) = (t); 1 })")
+    check("val Some(x) = (e)", "= (e)",
+      "ValDef(val Some(x) = (e))")
+    check("val (a, b): T = (t)", "= (t",
+      "Ident(t)")
+    check("val (a, b): T = (t)", "= (t)",
+      "Block({ val (a, b): T = (t); 1 })")
+    check("val Some(x): T = (e)", "= (e)",
+      "ValDef(val Some(x): T = (e))")
+  }
+
+  @Test
+  def pointOfPatternDefinition(): Unit = {
+    val code = "object O { val (a, b): T = (t) }"
+    val expected = List("(a", "(a", "t)", "a,", "b)")
+    def points(positions: List[(String, Position)]) =
+      positions.map { case (_, pos) => code.substring(pos.point, pos.point + 2) }
+    assertEquals(expected, points(parseDefinitions(compiler, code)))
+    val offsetCompiler =
+      BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
+    val offsets = parseDefinitions(offsetCompiler, code)
+    assertFalse(offsets.exists(_._2.isRange))
+    assertEquals(expected, points(offsets))
+  }
+
+  @Test
+  def offsetPosOfPatternDefinitionWithOperator(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
+    val code = "object O { val (a, b) = (t ++ u) }"
+    assertEquals(
+      List(
+        "ValDef((a, b) = (t ++ u)",
+        "Match((a, b) = (t ++ u)"),
+      rangesOfDefinitions(code, parseDefinitions(compiler, code)))
   }
 
   @Test
