@@ -1737,7 +1737,7 @@ self =>
               gen.Yield(expr())
             } else
               expr()
-          gen.mkFor(enums, body)
+          gen.mkFor(enums, body, o2p(in.lastOffset))
         }
         def adjustStart(tree: Tree) =
           if (tree.pos.isRange && start < tree.pos.start)
@@ -2127,17 +2127,17 @@ self =>
         if (in.token != IF) Nil
         else makeFilter(in.offset, guard()) :: loop()
 
-      val tail =
-        if (allowNestedIf) loop()
-        else Nil
-
       // why max? IDE stress tests have shown that lastOffset could be less than start,
       // I guess this happens if instead if a for-expression we sit on a closing paren.
       val genPos = r2p(start, point, in.lastOffset max start)
+
+      val tail =
+        if (allowNestedIf) loop()
+        else Nil
       gen.mkGenerator(genPos, pat, hasEq, rhs) :: tail
     }
 
-    def makeFilter(start: Offset, tree: Tree) = gen.Filter(tree).setPos(r2p(start, tree.pos.point, tree.pos.end))
+    def makeFilter(start: Offset, tree: Tree) = gen.Filter(tree).setPos(r2p(start, tree.pos.point))
 
 /* -------- PATTERNS ------------------------------------------- */
 

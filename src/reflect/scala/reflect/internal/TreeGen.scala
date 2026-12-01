@@ -658,7 +658,12 @@ abstract class TreeGen {
   *  @param sugarBody    The body of the for expression
   *  @param fresh        A source of new names
   */
-  def mkFor(enums: List[Tree], sugarBody: Tree)(implicit fresh: FreshNameCreator): Tree = {
+  def mkFor(enums: List[Tree], sugarBody: Tree)(implicit fresh: FreshNameCreator): Tree =
+    mkFor(enums, sugarBody, bodyEnd = NoPosition)
+
+  /** @param bodyEnd Where the body ends in the source, its closing delimiter included */
+  def mkFor(enums: List[Tree], sugarBody: Tree,
+            bodyEnd: Position)(implicit fresh: FreshNameCreator): Tree = {
     val (mapName, flatMapName, body) = sugarBody match {
       case Yield(tree) => (nme.map, nme.flatMap, tree)
       case _           => (nme.foreach, nme.foreach, sugarBody)
@@ -666,14 +671,15 @@ abstract class TreeGen {
 
     /* make a closure pat => body.
      * The closure is assigned a transparent position with the point at pos.point and
-     * the limits given by pat and body.
+     * the limits given by pat and body; the end can also come from pos.
      */
     def makeClosure(pos: Position, pat: Tree, body: Tree): Tree = {
       val splitpos = {
         val wrapped = wrappingPos(List(pat, body))
         // ignore proposed point if not in range
         val res =
-          if (pos != NoPosition && wrapped.start <= pos.point && pos.point < wrapped.end) wrapped.withPoint(pos.point)
+          if (pos != NoPosition && wrapped.start <= pos.point && pos.point < wrapped.end)
+            wrapped.withPoint(pos.point) | pos.focusEnd
           else pos
         res.makeTransparent
       }
@@ -721,7 +727,7 @@ abstract class TreeGen {
       else {
         val end = body.pos match {
           case NoPosition => genpos.point
-          case bodypos => bodypos.end
+          case bodypos => (bodypos | bodyEnd).end
         }
         rangePos(genpos.source, genpos.start, genpos.point, end)
       }
@@ -730,9 +736,12 @@ abstract class TreeGen {
       case (t @ ValFrom(pat, rhs)) :: Nil =>
         makeCombination(closurePos(t.pos), mapName, rhs, pat, body)
       case (t @ ValFrom(pat, rhs)) :: (rest @ (ValFrom(_, _) :: _)) =>
-        makeCombination(closurePos(t.pos), flatMapName, rhs, pat, body = mkFor(rest, sugarBody))
-      case (t @ ValFrom(pat, rhs)) :: Filter(test) :: rest =>
-        mkFor(ValFrom(pat, makeCombination(rhs.pos | test.pos, nme.withFilter, rhs, pat.duplicate, test)).setPos(t.pos) :: rest, sugarBody)
+        makeCombination(closurePos(t.pos), flatMapName, rhs, pat,
+          body = mkFor(rest, sugarBody, bodyEnd))
+      case (t @ ValFrom(pat, rhs)) :: (filter @ Filter(test)) :: rest =>
+        val filterPos = rhs.pos | test.pos | filter.pos.focusEnd
+        mkFor(ValFrom(pat, makeCombination(filterPos, nme.withFilter, rhs, pat.duplicate, test))
+          .setPos(t.pos) :: rest, sugarBody, bodyEnd)
       case (t @ ValFrom(pat, rhs)) :: rest =>
         val valeqs = rest.take(definitions.MaxTupleArity - 1).takeWhile(ValEq.unapply(_).nonEmpty)
         assert(!valeqs.isEmpty, "Missing ValEq")
@@ -740,7 +749,8 @@ abstract class TreeGen {
         val (pats, rhss) = valeqs.map(ValEq.unapply(_).get).unzip
         val defpat1 = makeBind(pat)
         val defpats = pats.map(makeBind)
-        val pdefs = defpats.lazyZip(rhss).flatMap((p, r) => mkPatDef(Modifiers(0), p, r, r.pos, forFor = true))
+        val pdefs = defpats.lazyZip(rhss).lazyZip(valeqs).flatMap((p, r, v) =>
+          mkPatDef(Modifiers(0), p, r, r.pos | v.pos.focusEnd, forFor = true))
         val tupled = {
           val ids = (defpat1 :: defpats).map(makeValue)
           atPos(wrappingPos(ids))(mkTuple(ids).updateAttachment(ForAttachment))
@@ -757,7 +767,7 @@ abstract class TreeGen {
           if (t.pos == NoPosition) NoPosition
           else rangePos(t.pos.source, t.pos.start, t.pos.point, rhs1.pos.end)
         val vfrom1 = ValFrom(untupled, rhs1).setPos(pos1)
-        mkFor(vfrom1 :: rest1, sugarBody)
+        mkFor(vfrom1 :: rest1, sugarBody, bodyEnd)
       case _ =>
         EmptyTree //may happen for erroneous input
     }

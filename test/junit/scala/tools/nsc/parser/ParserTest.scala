@@ -410,17 +410,17 @@ class ParserTest extends BytecodeTesting {
       "Apply(for (x <- xs) yield x)",
       "Function(x <- xs) yield x)")
     checkFor("for (x <- xs) yield (x)",
-      "Apply(for (x <- xs) yield (x)",
-      "Function(x <- xs) yield (x)")
+      "Apply(for (x <- xs) yield (x))",
+      "Function(x <- xs) yield (x))")
     checkFor("for (x <- xs) yield ( x )",
-      "Apply(for (x <- xs) yield ( x)",
-      "Function(x <- xs) yield ( x)")
+      "Apply(for (x <- xs) yield ( x ))",
+      "Function(x <- xs) yield ( x ))")
     checkFor("for (x <- xs) yield (x, x)",
       "Apply(for (x <- xs) yield (x, x))",
       "Function(x <- xs) yield (x, x))")
     checkFor("for (x <- xs) yield { x }",
-      "Apply(for (x <- xs) yield { x)",
-      "Function(x <- xs) yield { x)")
+      "Apply(for (x <- xs) yield { x })",
+      "Function(x <- xs) yield { x })")
     checkFor("for (x <- xs) yield { x; x }",
       "Apply(for (x <- xs) yield { x; x })",
       "Function(x <- xs) yield { x; x })")
@@ -432,33 +432,33 @@ class ParserTest extends BytecodeTesting {
       "Apply(for (x <- xs) x)",
       "Function(x <- xs) x)")
     checkFor("for (x <- xs) (x)",
-      "Apply(for (x <- xs) (x)",
-      "Function(x <- xs) (x)")
+      "Apply(for (x <- xs) (x))",
+      "Function(x <- xs) (x))")
     checkFor("for (x <- xs) { x }",
-      "Apply(for (x <- xs) { x)",
-      "Function(x <- xs) { x)")
+      "Apply(for (x <- xs) { x })",
+      "Function(x <- xs) { x })")
   }
 
   @Test
   def rangePosOfForWithGenerators(): Unit = {
     checkFor("for (x <- xs; y <- ys) yield (y)",
-      "Apply(for (x <- xs; y <- ys) yield (y)",
-      "Function(x <- xs; y <- ys) yield (y)",
-      "Apply(y <- ys) yield (y)",
-      "Function(y <- ys) yield (y)")
+      "Apply(for (x <- xs; y <- ys) yield (y))",
+      "Function(x <- xs; y <- ys) yield (y))",
+      "Apply(y <- ys) yield (y))",
+      "Function(y <- ys) yield (y))")
     checkFor("for { x <- xs; y <- ys } yield (y)",
-      "Apply(for { x <- xs; y <- ys } yield (y)",
-      "Function(x <- xs; y <- ys } yield (y)",
-      "Apply(y <- ys } yield (y)",
-      "Function(y <- ys } yield (y)")
+      "Apply(for { x <- xs; y <- ys } yield (y))",
+      "Function(x <- xs; y <- ys } yield (y))",
+      "Apply(y <- ys } yield (y))",
+      "Function(y <- ys } yield (y))")
     checkFor("for (Some(x) <- xs) yield (x)",
-      "Apply(for (Some(x) <- xs) yield (x)",
-      "Function(Some(x) <- xs) yield (x)")
+      "Apply(for (Some(x) <- xs) yield (x))",
+      "Function(Some(x) <- xs) yield (x))")
     checkFor("for (x <- xs) yield (for (y <- ys) yield (y))",
-      "Apply(for (x <- xs) yield (for (y <- ys) yield (y)",
-      "Function(x <- xs) yield (for (y <- ys) yield (y)",
-      "Apply(for (y <- ys) yield (y)",
-      "Function(y <- ys) yield (y)")
+      "Apply(for (x <- xs) yield (for (y <- ys) yield (y)))",
+      "Function(x <- xs) yield (for (y <- ys) yield (y)))",
+      "Apply(for (y <- ys) yield (y))",
+      "Function(y <- ys) yield (y))")
   }
 
   @Test
@@ -469,8 +469,8 @@ class ParserTest extends BytecodeTesting {
     run.compileSources(newSourceFile(code) :: Nil)
     assertEquals(
       List(
-        "Match(Some(x) <- xs) yield (x)",
-        "CaseDef(Some(x) <- xs) yield (x)"),
+        "Match(Some(x) <- xs) yield (x))",
+        "CaseDef(Some(x) <- xs) yield (x))"),
       ranges(code, run.units.toList.head.body.collect {
         case t @ (_: Match | _: CaseDef) => (t.productPrefix, t.pos)
       }))
@@ -485,30 +485,30 @@ class ParserTest extends BytecodeTesting {
       "Function(x <- xs if x) yield x)")
     checkFor("for (x <- xs if (x)) yield x",
       "Apply(for (x <- xs if (x)) yield x)",
-      "Apply(xs if (x)",
-      "Function(x <- xs if (x)",
+      "Apply(xs if (x))",
+      "Function(x <- xs if (x))",
       "Function(x <- xs if (x)) yield x)")
     checkFor("for (x <- xs; if (x)) yield x",
       "Apply(for (x <- xs; if (x)) yield x)",
-      "Apply(xs; if (x)",
-      "Function(x <- xs; if (x)",
+      "Apply(xs; if (x))",
+      "Function(x <- xs; if (x))",
       "Function(x <- xs; if (x)) yield x)")
     checkFor("for { x <- xs\n if { x }\n } yield x",
       "Apply(for { x <- xs\n if { x }\n } yield x)",
-      "Apply(xs\n if { x)",
-      "Function(x <- xs\n if { x)",
+      "Apply(xs\n if { x })",
+      "Function(x <- xs\n if { x })",
       "Function(x <- xs\n if { x }\n } yield x)")
     checkFor("for (x <- xs if (x) if (y)) yield x",
       "Apply(for (x <- xs if (x) if (y)) yield x)",
-      "Apply(xs if (x) if (y)",
-      "Apply(xs if (x)",
-      "Function(x <- xs if (x)",
-      "Function(x <- xs if (x) if (y)",
+      "Apply(xs if (x) if (y))",
+      "Apply(xs if (x))",
+      "Function(x <- xs if (x))",
+      "Function(x <- xs if (x) if (y))",
       "Function(x <- xs if (x) if (y)) yield x)")
     checkFor("for (Some(x) <- xs if (x)) yield x",
       "Apply(for (Some(x) <- xs if (x)) yield x)",
-      "Apply(xs if (x)",
-      "Function((x) <- xs if (x)",
+      "Apply(xs if (x))",
+      "Function((x) <- xs if (x))",
       "Function(Some(x) <- xs if (x)) yield x)")
   }
 
@@ -522,22 +522,22 @@ class ParserTest extends BytecodeTesting {
       "Function(x <- xs; y = x) yield y)")
     checkFor("for (x <- xs; y = (x)) yield y",
       "Apply(for (x <- xs; y = (x)) yield y)",
-      "Apply(x <- xs; y = (x)",
-      "Function(x <- xs; y = (x)",
-      "ValDef(y = (x)",
+      "Apply(x <- xs; y = (x))",
+      "Function(x <- xs; y = (x))",
+      "ValDef(y = (x))",
       "Function(x <- xs; y = (x)) yield y)")
     checkFor("for (x <- xs; y = { x }; z = (y)) yield z",
       "Apply(for (x <- xs; y = { x }; z = (y)) yield z)",
-      "Apply(x <- xs; y = { x }; z = (y)",
-      "Function(x <- xs; y = { x }; z = (y)",
-      "ValDef(y = { x)",
-      "ValDef(z = (y)",
+      "Apply(x <- xs; y = { x }; z = (y))",
+      "Function(x <- xs; y = { x }; z = (y))",
+      "ValDef(y = { x })",
+      "ValDef(z = (y))",
       "Function(x <- xs; y = { x }; z = (y)) yield z)")
     checkFor("for (x <- xs; (y, z) = (x)) yield y",
       "Apply(for (x <- xs; (y, z) = (x)) yield y)",
-      "Apply(x <- xs; (y, z) = (x)",
-      "Function(x <- xs; (y, z) = (x)",
-      "ValDef((y, z) = (x)",
+      "Apply(x <- xs; (y, z) = (x))",
+      "Function(x <- xs; (y, z) = (x))",
+      "ValDef((y, z) = (x))",
       "ValDef(y)",
       "ValDef(z)",
       "Function(x <- xs; (y, z) = (x)) yield y)")
@@ -547,19 +547,19 @@ class ParserTest extends BytecodeTesting {
   def rangePosOfForWithGuardsAndValues(): Unit = {
     checkFor("for (x <- xs; y = (x) if (y)) yield y",
       "Apply(for (x <- xs; y = (x) if (y)) yield y)",
-      "Apply(x <- xs; y = (x) if (y)",
-      "Apply(x <- xs; y = (x)",
-      "Function(x <- xs; y = (x)",
-      "ValDef(y = (x)",
-      "Function(x <- xs; y = (x) if (y)",
+      "Apply(x <- xs; y = (x) if (y))",
+      "Apply(x <- xs; y = (x))",
+      "Function(x <- xs; y = (x))",
+      "ValDef(y = (x))",
+      "Function(x <- xs; y = (x) if (y))",
       "Function(x <- xs; y = (x) if (y)) yield y)")
     checkFor("for (x <- xs if (x); y = (x)) yield y",
       "Apply(for (x <- xs if (x); y = (x)) yield y)",
-      "Apply(x <- xs if (x); y = (x)",
-      "Apply(xs if (x)",
-      "Function(x <- xs if (x)",
-      "Function(x <- xs if (x); y = (x)",
-      "ValDef(y = (x)",
+      "Apply(x <- xs if (x); y = (x))",
+      "Apply(xs if (x))",
+      "Function(x <- xs if (x))",
+      "Function(x <- xs if (x); y = (x))",
+      "ValDef(y = (x))",
       "Function(x <- xs if (x); y = (x)) yield y)")
   }
 
@@ -569,20 +569,20 @@ class ParserTest extends BytecodeTesting {
       "Apply(for (x <- xs) yield x)",
       "Function(x <- xs) yield x)")
     checkFor("for (x <- xs) yield (x)\n\n  def w = 1",
-      "Apply(for (x <- xs) yield (x)",
-      "Function(x <- xs) yield (x)")
+      "Apply(for (x <- xs) yield (x))",
+      "Function(x <- xs) yield (x))")
     checkFor("for (x <- xs) yield (x) // comment\n",
-      "Apply(for (x <- xs) yield (x)",
-      "Function(x <- xs) yield (x)")
+      "Apply(for (x <- xs) yield (x))",
+      "Function(x <- xs) yield (x))")
     checkFor("for (x <- xs) yield (x) /* comment */",
-      "Apply(for (x <- xs) yield (x)",
-      "Function(x <- xs) yield (x)")
+      "Apply(for (x <- xs) yield (x))",
+      "Function(x <- xs) yield (x))")
     checkFor("c match { case 1 => for (x <- xs) yield (x) case 2 => 2 }",
-      "Apply(for (x <- xs) yield (x)",
-      "Function(x <- xs) yield (x)")
+      "Apply(for (x <- xs) yield (x))",
+      "Function(x <- xs) yield (x))")
     checkFor("if (c) for (x <- xs) yield (x) else 2",
-      "Apply(for (x <- xs) yield (x)",
-      "Function(x <- xs) yield (x)")
+      "Apply(for (x <- xs) yield (x))",
+      "Function(x <- xs) yield (x))")
   }
 
   @Test
@@ -664,15 +664,15 @@ class ParserTest extends BytecodeTesting {
     check("for (x <- xs) yield (x)", "yield (x",
       "Ident(x)")
     check("for (x <- xs) yield (x)", "yield (x)",
-      "DefDef(def v = for (x <- xs) yield (x))")
+      "Apply(for (x <- xs) yield (x))")
     check("for (x <- xs) { x }", "{ x }",
-      "DefDef(def v = for (x <- xs) { x })")
+      "Apply(for (x <- xs) { x })")
     check("for (x <- xs; y <- ys) yield (y)", "yield (y)",
-      "DefDef(def v = for (x <- xs; y <- ys) yield (y))")
+      "Apply(y <- ys) yield (y))")
     check("for (x <- xs if (x)) yield x", "if (x)",
-      "Apply(for (x <- xs if (x)) yield x)")
+      "Apply(xs if (x))")
     check("for (x <- xs; y = (x)) yield y", "y = (x)",
-      "Apply(for (x <- xs; y = (x)) yield y)")
+      "ValDef(y = (x))")
   }
 
   @Test
