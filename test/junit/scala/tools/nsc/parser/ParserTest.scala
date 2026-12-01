@@ -344,6 +344,173 @@ class ParserTest extends BytecodeTesting {
       rangesOfDefinitions(code, parseDefinitions(compiler, code)))
   }
 
+  private def checkTyped(compiler: Compiler)(definition: String, expected: String*): Unit = {
+    val code = s"object O { $definition }"
+    val positions = parseDefinitions(compiler, code)
+    assertFalse(compiler.global.reporter.hasErrors)
+    assertEquals(expected.toList, positions.collect {
+      case ("Typed", pos) if pos.isRange =>
+        s"${if (pos.isTransparent) "transparent " else ""}${code.substring(pos.start, pos.end)}"
+    })
+  }
+
+  @Test
+  def rangePosOfTypeOfPatternDefinitions(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(definition: String, expected: String*): Unit =
+      checkTyped(compiler)(definition, expected: _*)
+    check("val (a, b): T = (t)",
+      "T = (t)")
+    check("val (a, b), (c, d): T = (t)",
+      "T = (t)",
+      "T = (t)")
+    check("val (a, b), (c, d), (e, f): T = { t }",
+      "T = { t }",
+      "T = { t }",
+      "T = { t }")
+    check("val Some(a), Some(b): Option[Int] = e",
+      "Option[Int] = e",
+      "Option[Int] = e")
+    check("val List(a), List(b): List[Int] = e",
+      "List[Int] = e",
+      "List[Int] = e")
+    check("val (a, b), c: T = (t)",
+      "T = (t)")
+    check("val c, (a, b): T = (t)",
+      "T = (t)")
+    check("val (a, b), _: T = t",
+      "T = t",
+      "_: T")
+    check("val Some(_), (a, b): T = t",
+      "T = t",
+      "T = t")
+    check("var (a, b), (c, d): T = t",
+      "T = t",
+      "T = t")
+    check("lazy val (a, b), (c, d): T = t",
+      "T = t",
+      "T = t")
+    check("def f = { val (a, b), (c, d): T = t; a }",
+      "T = t",
+      "T = t")
+  }
+
+  @Test
+  def rangePosOfTypeOfPatternDefinitionsWithXml(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(definition: String, expected: String*): Unit =
+      checkTyped(compiler)(definition, expected: _*)
+    check("val (a, b): T = <a/>",
+      "T = <a/>")
+    check("val (a, b), (c, d): T = <a/>",
+      "T = <a/>",
+      "T = <a/>")
+    check("val (a, b), (c, d): T = (<a/>)",
+      "T = (<a/>)",
+      "T = (<a/>)")
+  }
+
+  private def typedPatternDefinitions(definition: String): String =
+    s"class C { def v(t: (Int, Int), o: Option[Int]) = { $definition; 1 } }"
+
+  @Test
+  def validatePosOfTypeOfPatternDefinitions(): Unit = {
+    val argsOfCompilers = List(
+      "-Ystop-after:parser -Yvalidate-pos:parser",
+      "-Ystop-after:typer -Yvalidate-pos:typer",
+      "-Ystop-after:typer -Yvalidate-pos:typer -Xlint:valpattern -Wunused:patvars",
+    )
+    val cases = List(
+      "val (a, b), (c, d): (Int, Int) = (t)",
+      "val (a, b), (c, d), (e, f): (Int, Int) = { t }",
+      "val Some(a), Some(b): Option[Int] = o",
+      "val (a, b), c: (Int, Int) = t",
+      "val (a, b), _: (Int, Int) = t",
+      "val Some(_), Some(a): Option[Int] = o",
+      "var (a, b), (c, d): (Int, Int) = t",
+      "lazy val (a, b), (c, d): (Int, Int) = t",
+    )
+    for (args <- argsOfCompilers) {
+      val compiler = BytecodeTesting.newCompiler(extraArgs = args)
+      import compiler.global._
+      def validate(definition: String): Option[String] =
+        try {
+          parseDefinitions(compiler, typedPatternDefinitions(definition))
+          assertFalse(definition, reporter.hasErrors)
+          None
+        } catch {
+          case e: ValidateException => Some(e.getMessage)
+        }
+      for (definition <- cases)
+        assertEquals(s"$args: $definition", Some("Overlapping trees"), validate(definition))
+    }
+  }
+
+  @Test
+  def treeAtTypeOfPatternDefinitions(): Unit =
+    for (phaseName <- List("parser", "typer")) {
+      val compiler = BytecodeTesting.newCompiler(extraArgs = s"-Ystop-after:$phaseName -Yrangepos")
+      import compiler.global._
+      def check(definition: String, text: String, expected: String): Unit = {
+        val code = typedPatternDefinitions(definition)
+        val run = compiler.newRun()
+        val src = newSourceFile(code)
+        run.compileSources(src :: Nil)
+        assertFalse(reporter.hasErrors)
+        val start = code.indexOf(text, code.indexOf(definition))
+        val tree =
+          new Locator(rangePos(src, start, start, start + 1)).locateIn(run.units.next().body)
+        assertEquals(s"$phaseName: $text", expected,
+          s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+      }
+      check("val (a, b), (c, d): (Int, Int) = (t)", "= (",
+        "Typed((Int, Int) = (t))")
+      check("val (a, b), (c, d): (Int, Int) = (t)", "(t",
+        "Typed((Int, Int) = (t))")
+      check("val (a, b), (c, d): (Int, Int) = (t)", "t);",
+        "Ident(t)")
+      check("val (a, b), c: (Int, Int) = (t)", "= (",
+        "Typed((Int, Int) = (t))")
+      check("val (a, b), c: (Int, Int) = (t)", "(t",
+        "Typed((Int, Int) = (t))")
+      check("val (a, b), c: (Int, Int) = (t)", "t);",
+        "Ident(t)")
+      check("val c, (a, b): (Int, Int) = (t)", "= (",
+        "Typed((Int, Int) = (t))")
+    }
+
+  @Test
+  def pointOfTypeOfPatternDefinitions(): Unit = {
+    val code = "object O { val (a, b), (c, d): T = (t) }"
+    def check(args: String, expected: String*): Unit = {
+      val positions = parseDefinitions(
+        BytecodeTesting.newCompiler(extraArgs = s"-Ystop-after:parser $args"), code)
+      assertEquals(args, expected.toList,
+        positions.collect { case ("Typed", pos) => code.substring(pos.point, pos.point + 2) })
+    }
+    check("-Yrangepos", "t)", "t)")
+    check("-Yrangepos:false", "t)", "t)")
+  }
+
+  @Test
+  def offsetPosOfTypeOfPatternDefinitions(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
+    checkTyped(compiler)("val (a, b), (c, d): T = (t)")
+    checkTyped(compiler)("val (a, b), c: T = (t)")
+  }
+
+  @Test
+  def lineNumbersOfPatternDefinitions(): Unit = {
+    import scala.tools.testkit.ASMConverters.LineNumber
+    val code =
+      "def v(t: () => (Int, Int)): Int = {\nval (a, b),\n(c, d): (Int, Int) =\nt()\na + d\n}"
+    assertEquals(
+      List(4, 2, 4, 2, 4, 3, 4, 3, 5),
+      BytecodeTesting.newCompiler().compileMethod(code).instructions.collect {
+        case LineNumber(line, _) => line
+      })
+  }
+
   @Test
   def `t11572 range pos of use case`: Unit = {
     val code =
