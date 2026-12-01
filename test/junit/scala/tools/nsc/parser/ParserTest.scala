@@ -5,7 +5,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import org.junit.Assert._
 
-import scala.reflect.internal.util.Position
+import scala.reflect.internal.util.{FreshNameCreator, Position}
 import scala.tools.testkit.{BytecodeTesting, Compiler}
 
 @RunWith(classOf[JUnit4])
@@ -374,5 +374,318 @@ class ParserTest extends BytecodeTesting {
       assertFalse(code, positions.exists(_.isRange))
       assertEquals(code, List(code.indexOf(pointText)), positions.map(_.point).distinct)
     }
+  }
+
+  /** The kind and the position of each call, closure and value of the `for` in `tree`. */
+  private def forTrees(compiler: Compiler)(tree: compiler.global.Tree): List[(String, Position)] = {
+    import compiler.global._
+    tree.collect {
+      case t: Apply if t.fun.hasAttachment[ForAttachment.type] => (t.productPrefix, t.pos)
+      case t: Function                                         => (t.productPrefix, t.pos)
+      case t: ValDef if t.rhs.nonEmpty                         => (t.productPrefix, t.pos)
+    }
+  }
+
+  private def parseFor(compiler: Compiler, code: String): List[(String, Position)] = {
+    import compiler.global._
+    val run = new Run
+    run.compileSources(newSourceFile(code) :: Nil)
+    assertFalse(reporter.hasErrors)
+    forTrees(compiler)(run.units.toList.head.body)
+  }
+
+  private def ranges(code: String, positions: List[(String, Position)]): List[String] =
+    positions.collect {
+      case (kind, pos) if pos.isRange => s"$kind(${code.substring(pos.start, pos.end)})"
+    }
+
+  private def checkFor(expr: String, expected: String*): Unit = {
+    val code = s"object O { def v = $expr }"
+    assertEquals(expected.toList, ranges(code, parseFor(compiler, code)))
+  }
+
+  @Test
+  def rangePosOfForYield(): Unit = {
+    checkFor("for (x <- xs) yield x",
+      "Apply(for (x <- xs) yield x)",
+      "Function(x <- xs) yield x)")
+    checkFor("for (x <- xs) yield (x)",
+      "Apply(for (x <- xs) yield (x)",
+      "Function(x <- xs) yield (x)")
+    checkFor("for (x <- xs) yield ( x )",
+      "Apply(for (x <- xs) yield ( x)",
+      "Function(x <- xs) yield ( x)")
+    checkFor("for (x <- xs) yield (x, x)",
+      "Apply(for (x <- xs) yield (x, x))",
+      "Function(x <- xs) yield (x, x))")
+    checkFor("for (x <- xs) yield { x }",
+      "Apply(for (x <- xs) yield { x)",
+      "Function(x <- xs) yield { x)")
+    checkFor("for (x <- xs) yield { x; x }",
+      "Apply(for (x <- xs) yield { x; x })",
+      "Function(x <- xs) yield { x; x })")
+  }
+
+  @Test
+  def rangePosOfForeach(): Unit = {
+    checkFor("for (x <- xs) x",
+      "Apply(for (x <- xs) x)",
+      "Function(x <- xs) x)")
+    checkFor("for (x <- xs) (x)",
+      "Apply(for (x <- xs) (x)",
+      "Function(x <- xs) (x)")
+    checkFor("for (x <- xs) { x }",
+      "Apply(for (x <- xs) { x)",
+      "Function(x <- xs) { x)")
+  }
+
+  @Test
+  def rangePosOfForWithGenerators(): Unit = {
+    checkFor("for (x <- xs; y <- ys) yield (y)",
+      "Apply(for (x <- xs; y <- ys) yield (y)",
+      "Function(x <- xs; y <- ys) yield (y)",
+      "Apply(y <- ys) yield (y)",
+      "Function(y <- ys) yield (y)")
+    checkFor("for { x <- xs; y <- ys } yield (y)",
+      "Apply(for { x <- xs; y <- ys } yield (y)",
+      "Function(x <- xs; y <- ys } yield (y)",
+      "Apply(y <- ys } yield (y)",
+      "Function(y <- ys } yield (y)")
+    checkFor("for (Some(x) <- xs) yield (x)",
+      "Apply(for (Some(x) <- xs) yield (x)",
+      "Function(Some(x) <- xs) yield (x)")
+    checkFor("for (x <- xs) yield (for (y <- ys) yield (y))",
+      "Apply(for (x <- xs) yield (for (y <- ys) yield (y)",
+      "Function(x <- xs) yield (for (y <- ys) yield (y)",
+      "Apply(for (y <- ys) yield (y)",
+      "Function(y <- ys) yield (y)")
+  }
+
+  @Test
+  def rangePosOfForWithRefutablePattern(): Unit = {
+    import compiler.global._
+    val code = "object O { def v = for (Some(x) <- xs) yield (x) }"
+    val run = new Run
+    run.compileSources(newSourceFile(code) :: Nil)
+    assertEquals(
+      List(
+        "Match(Some(x) <- xs) yield (x)",
+        "CaseDef(Some(x) <- xs) yield (x)"),
+      ranges(code, run.units.toList.head.body.collect {
+        case t @ (_: Match | _: CaseDef) => (t.productPrefix, t.pos)
+      }))
+  }
+
+  @Test
+  def rangePosOfForWithGuards(): Unit = {
+    checkFor("for (x <- xs if x) yield x",
+      "Apply(for (x <- xs if x) yield x)",
+      "Apply(xs if x)",
+      "Function(x <- xs if x)",
+      "Function(x <- xs if x) yield x)")
+    checkFor("for (x <- xs if (x)) yield x",
+      "Apply(for (x <- xs if (x)) yield x)",
+      "Apply(xs if (x)",
+      "Function(x <- xs if (x)",
+      "Function(x <- xs if (x)) yield x)")
+    checkFor("for (x <- xs; if (x)) yield x",
+      "Apply(for (x <- xs; if (x)) yield x)",
+      "Apply(xs; if (x)",
+      "Function(x <- xs; if (x)",
+      "Function(x <- xs; if (x)) yield x)")
+    checkFor("for { x <- xs\n if { x }\n } yield x",
+      "Apply(for { x <- xs\n if { x }\n } yield x)",
+      "Apply(xs\n if { x)",
+      "Function(x <- xs\n if { x)",
+      "Function(x <- xs\n if { x }\n } yield x)")
+    checkFor("for (x <- xs if (x) if (y)) yield x",
+      "Apply(for (x <- xs if (x) if (y)) yield x)",
+      "Apply(xs if (x) if (y)",
+      "Apply(xs if (x)",
+      "Function(x <- xs if (x)",
+      "Function(x <- xs if (x) if (y)",
+      "Function(x <- xs if (x) if (y)) yield x)")
+    checkFor("for (Some(x) <- xs if (x)) yield x",
+      "Apply(for (Some(x) <- xs if (x)) yield x)",
+      "Apply(xs if (x)",
+      "Function((x) <- xs if (x)",
+      "Function(Some(x) <- xs if (x)) yield x)")
+  }
+
+  @Test
+  def rangePosOfForWithValues(): Unit = {
+    checkFor("for (x <- xs; y = x) yield y",
+      "Apply(for (x <- xs; y = x) yield y)",
+      "Apply(x <- xs; y = x)",
+      "Function(x <- xs; y = x)",
+      "ValDef(y = x)",
+      "Function(x <- xs; y = x) yield y)")
+    checkFor("for (x <- xs; y = (x)) yield y",
+      "Apply(for (x <- xs; y = (x)) yield y)",
+      "Apply(x <- xs; y = (x)",
+      "Function(x <- xs; y = (x)",
+      "ValDef(y = (x)",
+      "Function(x <- xs; y = (x)) yield y)")
+    checkFor("for (x <- xs; y = { x }; z = (y)) yield z",
+      "Apply(for (x <- xs; y = { x }; z = (y)) yield z)",
+      "Apply(x <- xs; y = { x }; z = (y)",
+      "Function(x <- xs; y = { x }; z = (y)",
+      "ValDef(y = { x)",
+      "ValDef(z = (y)",
+      "Function(x <- xs; y = { x }; z = (y)) yield z)")
+    checkFor("for (x <- xs; (y, z) = (x)) yield y",
+      "Apply(for (x <- xs; (y, z) = (x)) yield y)",
+      "Apply(x <- xs; (y, z) = (x)",
+      "Function(x <- xs; (y, z) = (x)",
+      "ValDef((y, z) = (x)",
+      "ValDef(y)",
+      "ValDef(z)",
+      "Function(x <- xs; (y, z) = (x)) yield y)")
+  }
+
+  @Test
+  def rangePosOfForWithGuardsAndValues(): Unit = {
+    checkFor("for (x <- xs; y = (x) if (y)) yield y",
+      "Apply(for (x <- xs; y = (x) if (y)) yield y)",
+      "Apply(x <- xs; y = (x) if (y)",
+      "Apply(x <- xs; y = (x)",
+      "Function(x <- xs; y = (x)",
+      "ValDef(y = (x)",
+      "Function(x <- xs; y = (x) if (y)",
+      "Function(x <- xs; y = (x) if (y)) yield y)")
+    checkFor("for (x <- xs if (x); y = (x)) yield y",
+      "Apply(for (x <- xs if (x); y = (x)) yield y)",
+      "Apply(x <- xs if (x); y = (x)",
+      "Apply(xs if (x)",
+      "Function(x <- xs if (x)",
+      "Function(x <- xs if (x); y = (x)",
+      "ValDef(y = (x)",
+      "Function(x <- xs if (x); y = (x)) yield y)")
+  }
+
+  @Test
+  def rangePosOfForBeforeOtherCode(): Unit = {
+    checkFor("for (x <- xs) yield x\n\n  def w = 1",
+      "Apply(for (x <- xs) yield x)",
+      "Function(x <- xs) yield x)")
+    checkFor("for (x <- xs) yield (x)\n\n  def w = 1",
+      "Apply(for (x <- xs) yield (x)",
+      "Function(x <- xs) yield (x)")
+    checkFor("for (x <- xs) yield (x) // comment\n",
+      "Apply(for (x <- xs) yield (x)",
+      "Function(x <- xs) yield (x)")
+    checkFor("for (x <- xs) yield (x) /* comment */",
+      "Apply(for (x <- xs) yield (x)",
+      "Function(x <- xs) yield (x)")
+    checkFor("c match { case 1 => for (x <- xs) yield (x) case 2 => 2 }",
+      "Apply(for (x <- xs) yield (x)",
+      "Function(x <- xs) yield (x)")
+    checkFor("if (c) for (x <- xs) yield (x) else 2",
+      "Apply(for (x <- xs) yield (x)",
+      "Function(x <- xs) yield (x)")
+  }
+
+  @Test
+  def rangePosOfForWithXml(): Unit = {
+    checkFor("for (x <- xs) yield <a/>\n\n  def w = 1",
+      "Apply(for (x <- xs) yield <a/>)",
+      "Function(x <- xs) yield <a/>)")
+    checkFor("for { x <- xs; y = <a/>\n } yield y",
+      "Apply(for { x <- xs; y = <a/>\n } yield y)",
+      "Apply(x <- xs; y = <a/>)",
+      "Function(x <- xs; y = <a/>)",
+      "ValDef(y = <a/>)",
+      "Function(x <- xs; y = <a/>\n } yield y)")
+  }
+
+  @Test
+  def rangePosOfTypedFor(): Unit = {
+    val compiler =
+      BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:typer -Yvalidate-pos:parser,typer")
+    val code =
+      """|class C(xs: List[Int], os: List[Option[Int]], ps: List[(Int, Int)]) {
+         |  for (x <- xs) yield (x)
+         |  for (x <- xs) yield { x }
+         |  for (x <- xs) (println(x))
+         |  for (x <- xs) { println(x) }
+         |  for (x <- xs; y <- xs) yield (y)
+         |  for { x <- xs; y <- xs } yield (y)
+         |  for (Some(x) <- os) yield (x)
+         |  for (x <- xs) yield (for (y <- xs) yield (y))
+         |  for (x <- xs if (x > 0) if (x > 1)) yield (x) // comment
+         |  for { x <- xs; if { x > 0 } } yield x
+         |  for (Some(x) <- os if (x > 0)) yield x
+         |  for (x <- xs; y = { x }; z = (y)) yield z
+         |  for (p <- ps; (y, z) = (p)) yield y
+         |  for (x <- xs; y = (x) if (y > 0)) yield y
+         |  for (x <- xs if (x > 0); y = (x)) yield y
+         |  xs match { case Nil => for (x <- xs) yield (x) case _ => 2 }
+         |}
+         |""".stripMargin
+    compiler.newRun().compileSources(compiler.global.newSourceFile(code) :: Nil)
+    assertFalse(compiler.global.reporter.hasErrors)
+  }
+
+  @Test
+  def rangePosOfForFromTrees(): Unit = {
+    import compiler.global._
+    new Run
+    val code = "x <- xs if c; y = d"
+    val src = newSourceFile(code)
+    def ident(name: String) = {
+      val start = code.indexOf(name)
+      Ident(TermName(name)).setPos(rangePos(src, start, start, start + name.length))
+    }
+    def bind(name: String) = Bind(TermName(name), Ident(nme.WILDCARD)).setPos(ident(name).pos)
+    val enums = List(gen.ValFrom(bind("x"), ident("xs")), gen.Filter(ident("c")),
+      gen.ValEq(bind("y"), ident("d")))
+    val tree = gen.mkFor(enums, gen.Yield(Ident(TermName("y"))))(new FreshNameCreator)
+    assertEquals(
+      List("Apply(xs if c)", "Function(x <- xs if c)", "ValDef(y = d)"),
+      ranges(code, forTrees(compiler)(tree)))
+  }
+
+  @Test
+  def treeAtEndOfFor(): Unit = {
+    import compiler.global._
+    def check(expr: String, text: String, expected: String): Unit = {
+      val code = s"object O { def v = $expr }"
+      val run = new Run
+      val src = newSourceFile(code)
+      run.compileSources(src :: Nil)
+      val end = code.indexOf(text) + text.length
+      val tree =
+        new Locator(rangePos(src, end - 1, end - 1, end)).locateIn(run.units.toList.head.body)
+      assertEquals(expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("for (x <- xs) yield x", "yield x",
+      "Ident(x)")
+    check("for (x <- xs) yield (x)", "yield (x",
+      "Ident(x)")
+    check("for (x <- xs) yield (x)", "yield (x)",
+      "DefDef(def v = for (x <- xs) yield (x))")
+    check("for (x <- xs) { x }", "{ x }",
+      "DefDef(def v = for (x <- xs) { x })")
+    check("for (x <- xs; y <- ys) yield (y)", "yield (y)",
+      "DefDef(def v = for (x <- xs; y <- ys) yield (y))")
+    check("for (x <- xs if (x)) yield x", "if (x)",
+      "Apply(for (x <- xs if (x)) yield x)")
+    check("for (x <- xs; y = (x)) yield y", "y = (x)",
+      "Apply(for (x <- xs; y = (x)) yield y)")
+  }
+
+  @Test
+  def pointOfFor(): Unit = {
+    val code = "object O { def v = for (x <- xs if (x); y = (x)) yield (y) }"
+    val expected = List("<-", "<-", "xs", "xs", "<-", "y ", "<-")
+    def points(positions: List[(String, Position)]) =
+      positions.map { case (_, pos) => code.substring(pos.point, pos.point + 2) }
+    assertEquals(expected, points(parseFor(compiler, code)))
+    val offsetCompiler =
+      BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
+    val offsets = parseFor(offsetCompiler, code)
+    assertFalse(offsets.exists(_._2.isRange))
+    assertEquals(expected, points(offsets))
   }
 }
