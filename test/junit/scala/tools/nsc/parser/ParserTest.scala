@@ -985,4 +985,270 @@ class ParserTest extends BytecodeTesting {
     assertFalse(offsets.exists(_._2.isRange))
     assertEquals(expected, points(offsets))
   }
+
+  private def loopCode(loop: String): String =
+    s"object O { def v(c: Boolean, d: Boolean, x: Int, y: Int): Any = $loop }"
+
+  private def compileLoop(compiler: Compiler, code: String): compiler.global.Tree = {
+    val run = compiler.newRun()
+    run.compileSources(compiler.global.newSourceFile(code) :: Nil)
+    assertFalse(code, compiler.global.reporter.hasErrors)
+    run.units.next().body
+  }
+
+  /** The kind and the position of each tree of the first loop in `tree`. */
+  private def loopTrees(compiler: Compiler)(
+      tree: compiler.global.Tree): List[(String, Position)] = {
+    import compiler.global._
+    tree.collect { case t: LabelDef => t }.take(1)
+      .flatMap(_.collect { case t => (t.productPrefix, t.pos) })
+  }
+
+  private def checkLoop(compiler: Compiler)(loop: String, expected: String*): Unit = {
+    val code = loopCode(loop)
+    assertEquals(expected.toList, loopTrees(compiler)(compileLoop(compiler, code)).collect {
+      case (kind @ ("LabelDef" | "If" | "Block"), pos) if pos.isRange =>
+        s"${if (pos.isTransparent) "transparent " else ""}$kind(${code.substring(pos.start, pos.end)})"
+    })
+  }
+
+  @Test
+  def rangePosOfWhile(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(loop: String, expected: String*): Unit = checkLoop(compiler)(loop, expected: _*)
+    check("while (c) x",
+      "LabelDef(while (c) x)",
+      "If(while (c) x)",
+      "Block(while (c) x)")
+    check("while (c) (x)",
+      "LabelDef(while (c) (x))",
+      "If(while (c) (x))",
+      "Block(while (c) (x)")
+    check("while (c) { x }",
+      "LabelDef(while (c) { x })",
+      "If(while (c) { x })",
+      "Block(while (c) { x)")
+    check("while (c) { x; y }",
+      "LabelDef(while (c) { x; y })",
+      "If(while (c) { x; y })",
+      "Block(while (c) { x; y })",
+      "Block({ x; y })")
+    check("while (true) {}",
+      "LabelDef(while (true) {})",
+      "If(while (true) {})",
+      "Block(while (true) {})")
+    check("while (\n  c &&\n  d) x",
+      "LabelDef(while (\n  c &&\n  d) x)",
+      "If(while (\n  c &&\n  d) x)",
+      "Block(while (\n  c &&\n  d) x)")
+    check("while (c)\n  x\n",
+      "LabelDef(while (c)\n  x)",
+      "If(while (c)\n  x)",
+      "Block(while (c)\n  x)")
+    check("{ while (c) x; y }",
+      "LabelDef(while (c) x)",
+      "If(while (c) x)",
+      "Block(while (c) x)")
+    check("while (List(c).exists(a => a)) x",
+      "LabelDef(while (List(c).exists(a => a)) x)",
+      "If(while (List(c).exists(a => a)) x)",
+      "Block(while (List(c).exists(a => a)) x)")
+  }
+
+  @Test
+  def rangePosOfWhileWithXml(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(loop: String, expected: String*): Unit = checkLoop(compiler)(loop, expected: _*)
+    check("while (c) <a/>",
+      "LabelDef(while (c) <a/>)",
+      "If(while (c) <a/>)",
+      "Block(while (c) <a/>)")
+  }
+
+  @Test
+  def rangePosOfDoWhile(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(loop: String, expected: String*): Unit = checkLoop(compiler)(loop, expected: _*)
+    check("do x while (c)",
+      "LabelDef(do x while (c))",
+      "Block(do x while (c))",
+      "If(do x while (c)")
+    check("do (x) while (c)",
+      "LabelDef(do (x) while (c))",
+      "Block(do (x) while (c))",
+      "If(do (x) while (c)")
+    check("do { x; y } while (c)",
+      "LabelDef(do { x; y } while (c))",
+      "Block(do { x; y } while (c))",
+      "Block({ x; y })",
+      "If(do { x; y } while (c)")
+    check("do {} while (true)",
+      "LabelDef(do {} while (true))",
+      "Block(do {} while (true))",
+      "If(do {} while (true)")
+    check("do x; while (c)",
+      "LabelDef(do x; while (c))",
+      "Block(do x; while (c))",
+      "If(do x; while (c)")
+    check("do\n  x\nwhile (\n  c\n)",
+      "LabelDef(do\n  x\nwhile (\n  c\n))",
+      "Block(do\n  x\nwhile (\n  c\n))",
+      "If(do\n  x\nwhile (\n  c)")
+    check("{ do x while (c); y }",
+      "LabelDef(do x while (c))",
+      "Block(do x while (c))",
+      "If(do x while (c)")
+  }
+
+  @Test
+  def rangePosOfNestedLoop(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(loop: String, expected: String*): Unit = checkLoop(compiler)(loop, expected: _*)
+    check("while (c) while (d) x",
+      "LabelDef(while (c) while (d) x)",
+      "If(while (c) while (d) x)",
+      "Block(while (c) while (d) x)",
+      "LabelDef(while (d) x)",
+      "If(while (d) x)",
+      "Block(while (d) x)")
+    check("while (c) do x while (d)",
+      "LabelDef(while (c) do x while (d))",
+      "If(while (c) do x while (d))",
+      "Block(while (c) do x while (d))",
+      "LabelDef(do x while (d))",
+      "Block(do x while (d))",
+      "If(do x while (d)")
+    check("do while (d) x while (c)",
+      "LabelDef(do while (d) x while (c))",
+      "Block(do while (d) x while (c))",
+      "LabelDef(while (d) x)",
+      "If(while (d) x)",
+      "Block(while (d) x)",
+      "If(do while (d) x while (c)")
+  }
+
+  private val loops = List(
+    "while (c) x",
+    "while (c) { x; y }",
+    "while (true) {}",
+    "while (List(c).exists(a => a)) x",
+    "while (c) while (d) x",
+    "do x while (c)",
+    "do { x; y } while (c)",
+    "do {} while (true)",
+    "do while (d) x while (c)",
+    "{ while (c) x; do y while (d); x }",
+  )
+
+  @Test
+  def validatePosOfLoop(): Unit =
+    for (phaseName <- List("parser", "typer")) {
+      val compiler = BytecodeTesting.newCompiler(
+        extraArgs = s"-Ystop-after:$phaseName -Yvalidate-pos:$phaseName")
+      import compiler.global._
+      def validate(loop: String): Option[String] =
+        try {
+          compileLoop(compiler, loopCode(loop))
+          None
+        } catch {
+          case e: ValidateException => Some(e.getMessage)
+        }
+      for (loop <- loops)
+        assertEquals(s"$phaseName: $loop", Some("Overlapping trees"), validate(loop))
+    }
+
+  @Test
+  def treeAtLoop(): Unit =
+    for (phaseName <- List("parser", "typer")) {
+      val compiler = BytecodeTesting.newCompiler(extraArgs = s"-Ystop-after:$phaseName -Yrangepos")
+      import compiler.global._
+      def check(loop: String, text: String, expected: String): Unit = {
+        val code = loopCode(loop)
+        val body = compileLoop(compiler, code)
+        val start = code.indexOf(text, code.indexOf(loop))
+        val tree =
+          new Locator(Position.range(body.pos.source, start, start, start + 1)).locateIn(body)
+        assertEquals(
+          s"$phaseName: $text",
+          expected,
+          s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+      }
+      check("while (c) x", "while",
+        "Block(while (c) x)")
+      check("while (c) x", "(c",
+        "Block(while (c) x)")
+      check("while (c) x", "c)",
+        "Block(while (c) x)")
+      check("while (c) x", " x",
+        "Block(while (c) x)")
+      check("while (c) x", "x",
+        "Ident(x)")
+      check("while (c && d) x", "d)",
+        "Block(while (c && d) x)")
+      check("while (c) { x }", "{",
+        "Block(while (c) { x)")
+      check("while (c) { x }", "}",
+        "If(while (c) { x })")
+      check("while (c) while (d) x", "c)",
+        "Block(while (c) while (d) x)")
+      check("while (c) while (d) x", "d)",
+        "Block(while (d) x)")
+      check("do x while (c)", "do",
+        "If(do x while (c)")
+      check("do x while (c)", "x",
+        "If(do x while (c)")
+      check("do x while (c)", "while",
+        "If(do x while (c)")
+      check("do x while (c)", "c)",
+        "Ident(c)")
+      check("do x while (c)", ")",
+        "Block(do x while (c))")
+      check("do { x; y } while (c)", "y",
+        "If(do { x; y } while (c)")
+      check("do { x; y } while (c)", "}",
+        "If(do { x; y } while (c)")
+    }
+
+  @Test
+  def pointOfLoop(): Unit =
+    for (args <- List("-Yrangepos", "-Yrangepos:false")) {
+      val compiler = BytecodeTesting.newCompiler(extraArgs = s"-Ystop-after:parser $args")
+      def check(loop: String, expected: String*): Unit = {
+        val code = loopCode(loop)
+        val trees = loopTrees(compiler)(compileLoop(compiler, code))
+        assertEquals(args, args == "-Yrangepos", trees.exists(_._2.isRange))
+        assertEquals(args, expected.toList,
+          trees.map { case (kind, pos) => s"$kind at ${code.charAt(pos.point)}" })
+      }
+      check("while (c) x",
+        "LabelDef at w", "If at w", "Ident at c", "Block at w",
+        "Ident at x", "Apply at x", "Ident at x", "Literal at w")
+      check("do x while (c)",
+        "LabelDef at d", "Block at d", "Ident at x", "If at d",
+        "Ident at c", "Apply at d", "Ident at d", "Literal at d")
+    }
+
+  @Test
+  def lineNumbersOfLoop(): Unit = {
+    import scala.tools.testkit.ASMConverters.LineNumber
+    val compiler = BytecodeTesting.newCompiler()
+    def check(loop: String, expected: Int*): Unit = {
+      val method = compiler.compileMethod(
+        s"def v(c: () => Boolean, d: () => Boolean, x: () => Unit, y: () => Unit) = {\n$loop\n}")
+      assertEquals(loop, expected.toList,
+        method.instructions.collect { case LineNumber(line, _) => line })
+    }
+    check("while (c()) x()",
+      2)
+    check("while (\n  c() &&\n  d())\n{\n  x()\n  y()\n}",
+      3, 4, 6, 7, 5, 2)
+    check("while (\n  c() &&\n  d()) x()",
+      3, 4, 4, 2)
+    check("while (c())\n  while (d())\n    x()",
+      2, 3, 4, 3, 2)
+    check("do x() while (c())",
+      2)
+    check("do {\n  x()\n  y()\n} while (\n  c() &&\n  d())",
+      3, 4, 6, 7, 2)
+  }
 }
