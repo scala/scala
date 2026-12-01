@@ -67,6 +67,124 @@ class ParserTest extends BytecodeTesting {
     assertFalse(run.reporting.allConditionalWarnings.isEmpty)
   }
 
+  /** The position of each pattern binding in `code`. */
+  private def binds(compiler: Compiler, code: String): List[Position] = {
+    import compiler.global._
+    val run = new Run
+    run.compileSources(newSourceFile(code) :: Nil)
+    assertFalse(reporter.hasErrors)
+    run.units.toList.head.body.collect { case t: Bind => t.pos }
+  }
+
+  private def checkBinds(code: String, expected: String*): Unit =
+    assertEquals(expected.toList, binds(compiler, code).collect {
+      case pos if pos.isRange => code.substring(pos.start, pos.end)
+    })
+
+  @Test
+  def rangePosOfBind(): Unit = {
+    checkBinds("object O { f { case y @ _ => } }",
+      "y @ _")
+    checkBinds("object O { f { case y @ Some(_) => } }",
+      "y @ Some(_)")
+    checkBinds("object O { f { case y @ (z: Int) => } }",
+      "y @ (z: Int", "z: Int")
+    checkBinds("object O { f { case y @ ((_: Int)) => } }",
+      "y @ ((_: Int")
+    checkBinds("object O { f { case y @ ( _: Int ) => } }",
+      "y @ ( _: Int")
+    checkBinds("object O { f { case y @ (z @ (_: Int)) => } }",
+      "y @ (z @ (_: Int", "z @ (_: Int")
+    checkBinds("object O { f { case y @ (_, _) => } }",
+      "y @ (_, _)")
+    checkBinds("object O { f { case _ @ (z: Int) => } }",
+      "z: Int")
+  }
+
+  @Test
+  def rangePosOfBindWithOperators(): Unit = {
+    checkBinds("object O { f { case y @ ((_: Int) | (_: Long)) => } }",
+      "y @ ((_: Int) | (_: Long)")
+    checkBinds("object O { f { case y @ (_: Int) | (_: Long) => } }",
+      "y @ (_: Int")
+    checkBinds("object O { f { case y @ (_ :: _) => } }",
+      "y @ (_ :: _")
+    checkBinds("object O { f { case y @ (_) :: (_) => } }",
+      "y @ (_) :: (_)")
+    checkBinds("object O { f { case List(y @ (_: Int), z @ _*) => } }",
+      "y @ (_: Int", "z @ _*")
+  }
+
+  @Test
+  def rangePosOfBindWithXml(): Unit = {
+    checkBinds("object O { f { case y @ <a>{_*}</a> => } }",
+      "y @ <a>{_*}</a>")
+    checkBinds("object O { f { case y @ (<a>{_*}</a>) => } }",
+      "y @ (<a>{_*}</a>")
+  }
+
+  @Test
+  def rangePosOfBindInDefinition(): Unit = {
+    checkBinds("object O { val y @ (Some(_)) = x }",
+      "y @ (Some(_)")
+    checkBinds("object O { val (y @ (z: Int)) = 1 }",
+      "y @ (z: Int", "z: Int")
+    checkBinds("object O { for (y @ (Some(_)) <- xs) yield y }",
+      "y @ (Some(_)")
+  }
+
+  @Test
+  def rangePosOfSymbolOfBind(): Unit = {
+    val compiler =
+      BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:typer -Yvalidate-pos:parser,typer")
+    def check(code: String, expected: String): Unit = {
+      import compiler.global._
+      val run = new Run
+      run.compileSources(newSourceFile(code) :: Nil)
+      assertFalse(reporter.hasErrors)
+      assertEquals(List(expected), run.units.toList.head.body.collect {
+        case t: DefTree if t.name == TermName("y") && t.symbol.pos.isRange =>
+          code.substring(t.symbol.pos.start, t.symbol.pos.end)
+      })
+    }
+    check("object O { def f = { val y @ (_: Int) = 1; y } }",
+      "y @ (_: Int")
+    check("object O { def f = for (y @ (_: Int) <- List(1)) yield y }",
+      "y @ (_: Int")
+    check("object O { def f(x: Any) = x match { case y @ (_: Int) => y } }",
+      "y @ (_: Int")
+  }
+
+  @Test
+  def treeAtEndOfBind(): Unit = {
+    import compiler.global._
+    def check(code: String, text: String, expected: String): Unit = {
+      val run = new Run
+      val src = newSourceFile(code)
+      run.compileSources(src :: Nil)
+      val start = code.indexOf(text)
+      val pos = Position.range(src, start, start, start + text.length)
+      assertEquals(expected, new Locator(pos).locateIn(run.units.toList.head.body).productPrefix)
+    }
+    val code = "object O { f { case y @ (_: Int) => } }"
+    check(code, "y", "Bind")
+    check(code, "(", "Bind")
+    check(code, "Int", "Ident")
+    check(code, ")", "CaseDef")
+  }
+
+  @Test
+  def pointOfBind(): Unit = {
+    val code = "object O { f { case y @ (_: Int) => } }"
+    val List(pos) = binds(compiler, code): @unchecked
+    assertEquals(code.indexOf("y @"), pos.point)
+    val offsetCompiler =
+      BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
+    val List(offsetPos) = binds(offsetCompiler, code): @unchecked
+    assertFalse(offsetPos.isRange)
+    assertEquals(code.indexOf("y @"), offsetPos.point)
+  }
+
   /** The kind and the position of each tree of the calls in `code`. */
   private def calls(compiler: Compiler, code: String): List[(String, Position)] = {
     import compiler.global._
