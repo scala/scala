@@ -59,7 +59,8 @@ trait EtaExpansion { self: AbstractAnalyzer =>
      */
     def liftoutPrefix(tree: Tree): Tree = {
       def liftout(tree: Tree, byName: Boolean): Tree =
-        if (treeInfo.isExprSafeToInline(tree)) tree
+        // a definition inside the closure must not have an owner outside the closure
+        if (treeInfo.isExprSafeToInline(tree) && !tree.exists(_.isDef)) tree
         else {
           val vname: Name = freshName()
           // Problem with ticket #2351 here

@@ -34,31 +34,31 @@ class EtaExpansionTest extends RunTesting {
   @Test
   def blockWithVal(): Unit = {
     def load() = run("val f = g({ val t = 1; t }) _; f(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValExpectedFunction(): Unit = {
     def load() = run("val f: Int => Int = g({ val t = 1; t }); f(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValExpectedSam(): Unit = {
     def load() = run("trait S { def a(i: Int): Int }; val f: S = g({ val t = 1; t }); f.a(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValExpectedPartialFunction(): Unit = {
     def load() = run("val f: PartialFunction[Int, Int] = g({ val t = 1; t }) _; f(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValPolymorphic(): Unit = {
     def load() = run("val f: Int => Int = poly({ val t = 1; t }); f(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(2, load())
   }
 
   @Test
@@ -67,7 +67,7 @@ class EtaExpansionTest extends RunTesting {
       """|object O { def ov(f: Int => Int) = f(2); def ov(s: String) = 0 }
          |O.ov(g({ val t = 1; t }) _)
          |""".stripMargin)
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
@@ -76,67 +76,67 @@ class EtaExpansionTest extends RunTesting {
       """|implicit class R(f: Int => Int) { def two = f(2) }
          |(g({ val t = 1; t }) _).two
          |""".stripMargin)
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValInMethod(): Unit = {
     def load() = run("def h(y: Int) = List(2).map(g({ val t = y; t })); h(1).head")
-    assertEquals("key not found: value y", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValInField(): Unit = {
     def load() = run("class K { val f = g({ val t = 1; t }) _ }; (new K).f(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValInSuperclassArgument(): Unit = {
     def load() = run("class B(val f: Int => Int); class D extends B(g({ val t = 1; t })); (new D).f(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithNestedVal(): Unit = {
     def load() = run("val f = g({ val t = { val u = 1; u }; t }) _; f(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValTyped(): Unit = {
     def load() = run("val f = g({ val t = 1; t }: Int) _; f(2)")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithLazyVal(): Unit = {
     def load() = run("val f = g({ lazy val t = 1; t }) _; f(2)")
-    assertEquals("key not found: lazy value t$lzy", load())
+    assertEquals(3, load())
   }
 
   @Test
   def blockWithValTwoClausesLeft(): Unit = {
     def load() = run("val f = g3({ val t = 1; t }) _; f(2)(3)")
-    assertEquals("key not found: value t", load())
+    assertEquals(6, load())
   }
 
   @Test
   def blockWithValInSecondClause(): Unit = {
     def load() = run("val f = g3(1)({ val t = 1; t }) _; f(3)")
-    assertEquals("key not found: value t", load())
+    assertEquals(5, load())
   }
 
   @Test
   def blockWithValVarargs(): Unit = {
     def load() = run("val f = varargs({ val t = 1; t }, { val u = 2; u }) _; f(3)")
-    assertEquals("key not found: value t", load())
+    assertEquals(6, load())
   }
 
   @Test
   def blockWithValAsQualifier(): Unit = {
     def load() = run("val f = { val c = C; c }.m(1) _; f(2)")
-    assertEquals("key not found: value c", load())
+    assertEquals(3, load())
   }
 
   @Test
@@ -148,19 +148,19 @@ class EtaExpansionTest extends RunTesting {
   @Test
   def blockWithValOfLazyPath(): Unit = {
     def load() = run("val f = g({ val t = M.l; t }) _; val n = M.n; f(2); (n, M.n)")
-    assertEquals("key not found: value t", load())
+    assertEquals((1, 1), load())
   }
 
   @Test
   def blockWithValOfLazyPathByName(): Unit = {
     def load() = run("val f = byName({ val t = M.l; t }) _; val n = M.n; f(2); (n, M.n)")
-    assertEquals("key not found: value t", load())
+    assertEquals((0, 1), load())
   }
 
   @Test
   def blockWithDefThenLazyPath(): Unit = {
     def load() = run("val f = g({ def t = 1; M.l }) _; val n = M.n; f(2); (n, M.n)")
-    assertEquals((0, 1), load())
+    assertEquals((1, 1), load())
   }
 
   @Test
@@ -338,7 +338,7 @@ class EtaExpansionTest extends RunTesting {
   @Test
   def sequenceArgumentBlockWithVal(): Unit = {
     def load() = run("val f = varargs({ val t = Q.l; t }: _*) _; (Q.n, f(3), f(3), Q.n)")
-    assertEquals("key not found: value t", load())
+    assertEquals((1, 6, 6, 1), load())
   }
 
   @Test
@@ -350,13 +350,13 @@ class EtaExpansionTest extends RunTesting {
   @Test
   def sequenceArgumentBlockWithDef(): Unit = {
     def load() = run("val f = varargs({ def t = 1; Q.l }: _*) _; (Q.n, f(3), f(3), Q.n)")
-    assertEquals((0, 6, 6, 1), load())
+    assertEquals((1, 6, 6, 1), load())
   }
 
   @Test
   def sequenceArgumentBlockWithTypeAlias(): Unit = {
     def load() = run("val f = varargs({ type T = Int; Q.l }: _*) _; (Q.n, f(3), f(3), Q.n)")
-    assertEquals((0, 6, 6, 1), load())
+    assertEquals((1, 6, 6, 1), load())
   }
 
   @Test
