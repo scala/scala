@@ -7,7 +7,7 @@ object ScaladocSettings {
 
   // when this changes, the integrity check in HtmlFactory.scala also needs updating
   val webjarResources = Seq(
-    "org.webjars" % "jquery" % "4.0.0",
+    "org.webjars" % "jquery" % "4.1.0",
     "org.webjars.npm" % "panzoom__panzoom" % "4.5.1"
   )
 
