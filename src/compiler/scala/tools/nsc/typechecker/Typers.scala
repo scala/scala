@@ -5326,12 +5326,13 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
 
       def convertToAssignment(fun: Tree, qual: Tree, name: Name, args: List[Tree]): Tree = {
         val prefix = name.toTermName stripSuffix nme.EQL
-        def mkAssign(vble: Tree): Tree =
-          Assign(
-            vble,
-            Apply(
-              Select(vble.duplicate, prefix) setPos fun.pos.focus, args) setPos tree.pos.makeTransparent
-          ) setPos tree.pos
+        def mkAssign(vble: Tree): Tree = {
+          // an infix `fun` has a range even without -Yrangepos
+          val funpos = if (useOffsetPositions) fun.pos.focus else fun.pos.makeTransparent
+          val operator = Select(vble.duplicate, prefix) setPos funpos
+          val newValue = Apply(operator, args) setPos tree.pos.makeTransparent
+          Assign(vble, newValue) setPos tree.pos
+        }
 
         def mkUpdate(table: Tree, indices: List[Tree], args_? : Option[List[Tree]]) =
           gen.evalOnceAll(table :: indices, context.owner, fresh) {

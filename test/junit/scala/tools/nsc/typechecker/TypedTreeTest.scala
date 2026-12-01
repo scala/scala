@@ -160,23 +160,23 @@ class TypedTreeTest extends BytecodeTesting {
       extraArgs = "-Ystop-after:typer -Yvalidate-pos:parser,typer -language:implicitConversions")
     def check(stat: String, expected: String*): Unit = checkOperators(compiler)(stat, expected: _*)
     check("x.v += 1",
-      "Select()")
+      "Select(x.v +=)")
     check("x.v += (1)",
-      "Select()")
+      "Select(x.v +=)")
     check("x.v.+=(1)",
-      "Select()")
+      "Select(x.v.+=)")
     check("x.l ++= List(2)",
-      "TypeApply()", "Select()")
+      "TypeApply(x.l ++=)", "Select(x.l ++=)")
     check("x.v +++= 1",
-      "Select()")
+      "Select(x.v +++=)")
     check("k += 1",
-      "Select()")
+      "Select(k +=)")
     check("w += 1",
-      "Select()")
+      "Select(w +=)")
     check("x.self.v += 1",
-      "Select()")
+      "Select(x.self.v +=)")
     check("f().v += 1",
-      "Select()")
+      "Select(f().v +=)")
   }
 
   @Test
