@@ -2006,11 +2006,11 @@ self =>
         case _      => Nil
       }
     }
-    /** A succession of argument lists. */
-    def multipleArgumentExprs(): List[List[Tree]] = {
-      if (in.token != LPAREN) Nil
-      else argumentExprs() :: multipleArgumentExprs()
-    }
+    /** `fun`, which starts at `start`, applied to a succession of argument lists. */
+    @tailrec
+    final def applyArgumentExprs(start: Offset, fun: Tree): Tree =
+      if (in.token != LPAREN) fun
+      else applyArgumentExprs(start, atPos(start)(Apply(fun, argumentExprs())))
 
     /** {{{
      *  BlockExpr ::= `{` (CaseClauses | Block) `}`
@@ -2493,10 +2493,11 @@ self =>
       atPos(in.offset)(New(exprSimpleType(), List(argumentExprs())))
     }
 
-    def annotationExpr(): Tree = atPos(in.offset) {
+    def annotationExpr(): Tree = {
+      val start = in.offset
       val t = exprSimpleType()
-      if (in.token == LPAREN) New(t, multipleArgumentExprs())
-      else New(t, Nil)
+      val args = if (in.token == LPAREN) argumentExprs() else Nil
+      applyArgumentExprs(start, atPos(start)(ApplyConstructor(t, args)))
     }
 
 /* -------- PARAMETERS ------------------------------------------- */
@@ -3129,17 +3130,17 @@ self =>
      *  SelfInvocation  ::= this ArgumentExprs {ArgumentExprs}
      *  }}}
      */
-    def selfInvocation(): Tree =
-      atPos(accept(THIS)) {
+    def selfInvocation(): Tree = {
+      val start = accept(THIS)
+      newLineOptWhenFollowedBy(LBRACE)
+      var t = atPos(start)(Apply(Ident(nme.CONSTRUCTOR), argumentExprs()))
+      newLineOptWhenFollowedBy(LBRACE)
+      while (in.token == LPAREN || in.token == LBRACE) {
+        t = atPos(start)(Apply(t, argumentExprs()))
         newLineOptWhenFollowedBy(LBRACE)
-        var t = Apply(Ident(nme.CONSTRUCTOR), argumentExprs())
-        newLineOptWhenFollowedBy(LBRACE)
-        while (in.token == LPAREN || in.token == LBRACE) {
-          t = Apply(t, argumentExprs())
-          newLineOptWhenFollowedBy(LBRACE)
-        }
-        t
       }
+      t
+    }
 
     /** {{{
      *  ConstrBlock    ::=  `{` SelfInvocation {semi BlockStat} `}`
@@ -3315,11 +3316,7 @@ self =>
       val parents = new ListBuffer[Tree]
       def readAppliedParent() = {
         val start = in.offset
-        val parent = startAnnotType()
-        parents += (in.token match {
-          case LPAREN => atPos(start)(multipleArgumentExprs().foldLeft(parent)(Apply.apply))
-          case _      => parent
-        })
+        parents += applyArgumentExprs(start, startAnnotType())
       }
       readAppliedParent()
       while (in.token == WITH) { in.nextToken(); readAppliedParent() }

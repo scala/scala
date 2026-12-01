@@ -471,8 +471,13 @@ abstract class TreeGen {
       // instead of parents = Ident(C), argss = Nil as before
       // this change works great for things that are actually templates
       // but in this degenerate case we need to perform postprocessing
-      val app = treeInfo.dissectApplied(parents.head)
-      atPos(npos union cpos) { New(app.callee, app.argss) }
+      def mkConstructorCall(parent: Tree): Tree = parent match {
+        case Apply(fun: Apply, args) =>
+          Apply(atPos(npos union fun.pos)(mkConstructorCall(fun)), args)
+        case app: Apply              => ApplyConstructor(app.fun, app.args)
+        case tpt                     => ApplyConstructor(tpt, Nil)
+      }
+      atPos(npos union cpos)(mkConstructorCall(parents.head))
     } else {
       val x = tpnme.ANON_CLASS_NAME
       atPos(npos union cpos) {

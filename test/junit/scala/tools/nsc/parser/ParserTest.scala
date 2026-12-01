@@ -95,13 +95,13 @@ class ParserTest extends BytecodeTesting {
     checkApplications("object O { val v = new B(1) }",
       "new B(1)")
     checkApplications("object O { val v = new B(1)(2) }",
-      "new B(1)(2)", "new B(1")
+      "new B(1)(2)", "new B(1)")
     checkApplications("object O { val v = new B(1)(2)(3) }",
-      "new B(1)(2)(3)", "new B(1)(2", "new B(1")
+      "new B(1)(2)(3)", "new B(1)(2)", "new B(1)")
     checkApplications("object O { val v = new B[Int](1)(2) }",
-      "new B[Int](1)(2)", "new B[Int](1")
+      "new B[Int](1)(2)", "new B[Int](1)")
     checkApplications("object O { val v = new B(1)(using 2) }",
-      "new B(1)(using 2)", "new B(1")
+      "new B(1)(using 2)", "new B(1)")
   }
 
   @Test
@@ -109,11 +109,11 @@ class ParserTest extends BytecodeTesting {
     checkApplications("object O { val v = new B() }",
       "new B()")
     checkApplications("object O { val v = new B()(1) }",
-      "new B()(1)", "new B")
+      "new B()(1)", "new B()")
     checkApplications("object O { val v = new B(1)() }",
-      "new B(1)()", "new B(1)()")
+      "new B(1)()", "new B(1)")
     checkApplications("object O { val v = new B()() }",
-      "new B()()", "new B()()")
+      "new B()()", "new B()")
   }
 
   @Test
@@ -139,26 +139,26 @@ class ParserTest extends BytecodeTesting {
     checkApplications("class C extends B(1)",
       "B(1)")
     checkApplications("class C extends B(1)(2)",
-      "B(1)(2)", "B(1")
+      "B(1)(2)", "B(1)")
     checkApplications("class C extends B(1)(2) with T",
-      "B(1)(2)", "B(1")
+      "B(1)(2)", "B(1)")
     checkApplications("class C extends B()(1)",
-      "B()(1)", "B")
+      "B()(1)", "B()")
     checkApplications("class C extends B(1)()",
-      "B(1)()", "B(1)()")
+      "B(1)()", "B(1)")
   }
 
   @Test
   def rangePosOfParentAfterEarlyDefinitions(): Unit =
     checkApplications("class C extends { val x = 1 } with B(1)(2)",
-      "B(1)(2)", "B(1")
+      "B(1)(2)", "B(1)")
 
   @Test
   def rangePosOfAnonymousClassParent(): Unit = {
     checkApplications("object O { val v = new B(1)(2) { } }",
-      "B(1)(2)", "B(1", "new")
+      "B(1)(2)", "B(1)", "new")
     checkApplications("object O { val v = new B(1)(2) with T }",
-      "B(1)(2)", "B(1", "new")
+      "B(1)(2)", "B(1)", "new")
   }
 
   @Test
@@ -166,13 +166,13 @@ class ParserTest extends BytecodeTesting {
     checkApplications("object O { @B(1) val v = 1 }",
       "B(1)")
     checkApplications("object O { @B(1)(2) val v = 1 }",
-      "B(1)(2)", "B(1")
+      "B(1)(2)", "B(1)")
     checkApplications("object O { val v: Int @B(1)(2) = 1 }",
-      "B(1)(2)", "B(1")
+      "B(1)(2)", "B(1)")
     checkApplications("object O { @B()(1) val v = 1 }",
-      "B()(1)", "B")
+      "B()(1)", "B()")
     checkApplications("object O { @B(1)() val v = 1 }",
-      "B(1)()", "B(1)()")
+      "B(1)()", "B(1)")
     checkApplications("class C @B(1) (x: Int)",
       "B(1)")
   }
@@ -182,13 +182,13 @@ class ParserTest extends BytecodeTesting {
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = this(1) }",
       "this(1)")
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = this(1)(2) }",
-      "this(1)(2)", "this(1")
+      "this(1)(2)", "this(1)")
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = { this(1)(2) } }",
-      "this(1)(2)", "this(1")
+      "this(1)(2)", "this(1)")
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = this()(1) }",
-      "this()(1)", "")
+      "this()(1)", "this()")
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = this(1)() }",
-      "this(1)()", "this(1)()")
+      "this(1)()", "this(1)")
   }
 
   @Test
@@ -196,11 +196,11 @@ class ParserTest extends BytecodeTesting {
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = this { 1 } }",
       "this { 1 }")
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = this(1) { 2 } { 3 } }",
-      "this(1) { 2 } { 3 }", "this(1) { 2", "this(1")
+      "this(1) { 2 } { 3 }", "this(1) { 2 }", "this(1)")
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = this(1)\n{ 2 } }",
-      "this(1)\n{ 2 }", "this(1")
+      "this(1)\n{ 2 }", "this(1)")
     checkApplications("class B(i: Int)(j: Int) { def this(s: String) = this\n{ 1 }\n{ 2 } }",
-      "this\n{ 1 }\n{ 2 }", "this\n{ 1")
+      "this\n{ 1 }\n{ 2 }", "this\n{ 1 }")
   }
 
   @Test
@@ -210,23 +210,23 @@ class ParserTest extends BytecodeTesting {
     checkConstructors("object O { val v = new B(1)(2) }",
       "Select(new B)", "New(new B)")
     checkConstructors("object O { val v = new B()(1) }",
-      "Select(new B)", "New(new B)")
+      "Select(new B())", "New(new B())")
     checkConstructors("object O { val v = new B(1)() }",
       "Select(new B)", "New(new B)")
     checkConstructors("object O { val v = new B()() }",
-      "Select(new B()())", "New(new B()())")
+      "Select(new B())", "New(new B())")
     checkConstructors("object O { @B(1)(2) val v = 1 }",
       "Select(B)", "New(B)")
     checkConstructors("object O { @B()(1) val v = 1 }",
-      "Select(B)", "New(B)")
+      "Select(B())", "New(B())")
     checkConstructors("class B(i: Int)(j: Int) { def this(s: String) = this() }",
       "Ident(this())")
     checkConstructors("class B(i: Int)(j: Int) { def this(s: String) = this(1)(2) }",
       "Ident()")
     checkConstructors("class B(i: Int)(j: Int) { def this(s: String) = this()(1) }",
-      "Ident()")
+      "Ident(this())")
     checkConstructors("class B(i: Int)(j: Int) { def this(s: String) = this()() }",
-      "Ident(this()())")
+      "Ident(this())")
   }
 
   private val pointCases = List(
