@@ -93,11 +93,11 @@ trait EtaExpansion { self: AbstractAnalyzer =>
           defs ++= stats
           liftoutPrefix(fun)
         case Apply(fn, args) =>
-          val byName: Int => Option[Boolean] = fn.tpe.params.map(p => definitions.isByNameParamType(p.tpe)).lift
+          val params = fn.tpe.params // liftoutPrefix may clear the type of fn
           val liftedFn = liftoutPrefix(fn) // scala/bug#11465: lift fn before args
-          val newArgs = mapWithIndex(args) { (arg, i) =>
-            // with repeated params, there might be more or fewer args than params
-            liftout(arg, byName(i).getOrElse(false))
+          val newArgs = treeInfo.mapMethodParamsAndArgs(params, args) {
+            case (param, arg) =>
+              liftout(arg, definitions.isByNameParamType(param.tpe))
           }
           treeCopy.Apply(tree, liftedFn, newArgs).clearType()
         case TypeApply(fn, args) =>
