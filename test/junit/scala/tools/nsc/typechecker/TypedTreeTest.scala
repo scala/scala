@@ -216,4 +216,154 @@ class TypedTreeTest extends BytecodeTesting {
     check("k += 1", "Assign(k += 1)")
     check("f().v += 1", "Block(f().v += 1)")
   }
+
+  private def handlerCode(expr: String): String =
+    s"""|class C {
+        |  type H = PartialFunction[Throwable, Int]
+        |  implicit def toH(s: String): H = { case _ => 1 }
+        |  def recover(t: Throwable): Int = 2
+        |  def v(x: Int, h: H, f: Throwable => Int): Any = $expr
+        |}
+        |""".stripMargin
+
+  private def compileHandler(compiler: Compiler, code: String): compiler.global.Tree = {
+    val run = compiler.newRun()
+    run.compileSources(compiler.global.newSourceFile(code) :: Nil)
+    assertFalse(code, compiler.global.reporter.hasErrors)
+    run.units.next().body
+  }
+
+  private def checkHandlers(compiler: Compiler)(expr: String, expected: String*): Unit = {
+    import compiler.global._
+    val code = handlerCode(expr)
+    val trees = compileHandler(compiler, code).collect {
+      case t: Try => t.catches.flatMap(c => List(c, c.pat))
+    }.flatten
+    assertEquals(expr, expected.toList, trees.map { tree =>
+      val pos = tree.pos
+      if (pos.isRange) s"${tree.productPrefix}(${code.substring(pos.start, pos.end)})"
+      else if (pos.isDefined) s"${tree.productPrefix} at ${code.charAt(pos.point)}"
+      else s"${tree.productPrefix} without position"
+    })
+  }
+
+  @Test
+  def rangePosOfHandler(): Unit = {
+    val compiler =
+      newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos -language:implicitConversions")
+    def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
+    check("try x catch h",
+      "CaseDef without position", "Bind without position")
+    check("try x catch (h)",
+      "CaseDef without position", "Bind without position")
+    check("try x catch { h } finally println()",
+      "CaseDef without position", "Bind without position")
+    check("try x catch { println(); h }",
+      "CaseDef without position", "Bind without position")
+    check("try x catch f",
+      "CaseDef without position", "Bind without position")
+    check("try x catch { f }",
+      "CaseDef without position", "Bind without position")
+    check("try x catch (t => x)",
+      "CaseDef without position", "Bind without position")
+    check("try x catch recover",
+      "CaseDef without position", "Bind without position")
+    check("try x catch (\"s\")",
+      "CaseDef without position", "Bind without position")
+    check("try x catch new PartialFunction[Throwable, Int] { def isDefinedAt(t: Throwable) = true; def apply(t: Throwable) = 2 }",
+      "CaseDef without position", "Bind without position")
+    check("while (x > 0) try x catch (h)",
+      "CaseDef without position", "Bind without position")
+    check("{ val (a, b), (c, d) = try (x, x) catch (_ => (x, x)); a }",
+      "CaseDef without position", "Bind without position",
+      "CaseDef without position", "Bind without position")
+    check("try x catch { case t: Throwable => x }",
+      "CaseDef(t: Throwable => x)", "Bind(t: Throwable)")
+  }
+
+  @Test
+  def offsetPosOfHandler(): Unit = {
+    val compiler =
+      newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos:false -language:implicitConversions")
+    def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
+    check("try x catch (h)",
+      "CaseDef without position", "Bind without position")
+    check("try x catch { f }",
+      "CaseDef without position", "Bind without position")
+  }
+
+  @Test
+  def validatePosOfHandler(): Unit = {
+    val compiler = newCompiler(
+      extraArgs = "-Ystop-after:typer -Yvalidate-pos:typer -language:implicitConversions")
+    import compiler.global._
+    def validate(expr: String): Option[String] =
+      try {
+        compileHandler(compiler, handlerCode(expr))
+        None
+      } catch {
+        case e: ValidateException => Some(e.getMessage.takeWhile(_ != '#').trim)
+      }
+    val exprs = List(
+      "try x catch h",
+      "try x catch { h } finally println()",
+      "try x catch { println(); h }",
+      "try x catch f",
+      "try x catch (t => x)",
+      "try x catch recover",
+      "try x catch (\"s\")",
+      "{ val (a, b), (c, d) = try (x, x) catch (_ => (x, x)); a }",
+    )
+    for (expr <- exprs)
+      assertEquals(expr, Some("Unpositioned tree"), validate(expr))
+  }
+
+  @Test
+  def treeAtHandler(): Unit = {
+    val compiler =
+      newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos -language:implicitConversions")
+    import compiler.global._
+    def check(expr: String, text: String, expected: String): Unit = {
+      val code = handlerCode(expr)
+      val body = compileHandler(compiler, code)
+      val start = code.indexOf(text, code.indexOf(expr))
+      val tree =
+        new Locator(Position.range(body.pos.source, start, start, start + 1)).locateIn(body)
+      assertEquals(text, expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("try x catch (h)", "x",
+      "Ident(x)")
+    check("try x catch (h)", "catch",
+      "Try(try x catch (h))")
+    check("try x catch (h)", "(",
+      "Try(try x catch (h))")
+    check("try x catch (h)", "h)",
+      "Try(try x catch (h))")
+    check("try x catch (h)", ")",
+      "Try(try x catch (h))")
+    check("try x catch { f }", "f",
+      "Try(try x catch { f })")
+    check("try x catch { f }", "}",
+      "Try(try x catch { f })")
+  }
+
+  @Test
+  def lineNumbersOfHandler(): Unit = {
+    import scala.tools.testkit.ASMConverters.LineNumber
+    val compiler = newCompiler()
+    def check(expr: String, expected: Int*): Unit = {
+      val code =
+        s"def v(x: () => Int, h: PartialFunction[Throwable, Int], f: Throwable => Int, y: () => Unit) =\n$expr"
+      val method = compiler.compileMethod(code, allowMessage = _ => true)
+      assertEquals(expr, expected.toList,
+        method.instructions.collect { case LineNumber(line, _) => line })
+    }
+    check("try x() catch h",
+      2)
+    check("try\n  x()\ncatch\n  h\nfinally\n  y()",
+      3, 5, 7)
+    check("try {\n  x()\n} catch {\n  f\n}",
+      3, 5)
+  }
 }

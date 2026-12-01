@@ -673,6 +673,171 @@ class ParserTest extends BytecodeTesting {
     }
   }
 
+  private def parseHandler(compiler: Compiler, code: String): compiler.global.Tree = {
+    val run = compiler.newRun()
+    run.compileSources(compiler.global.newSourceFile(code) :: Nil)
+    assertFalse(code, compiler.global.reporter.hasErrors)
+    run.units.next().body
+  }
+
+  /** The positions of each `try` in `tree`, of its handlers and of their right sides. */
+  private def handlers(compiler: Compiler)(
+      tree: compiler.global.Tree): List[(Position, List[(Position, Position)])] = {
+    import compiler.global._
+    tree.collect { case t: Try => (t.pos, t.catches.map(c => (c.pos, c.body.pos))) }
+  }
+
+  private def checkHandlers(compiler: Compiler)(expr: String, expected: String*): Unit = {
+    val code = s"object O { def v = $expr }"
+    assertEquals(expected.toList,
+      handlers(compiler)(parseHandler(compiler, code)).flatMap(_._2).collect {
+        case (pos, _) if pos.isRange => code.substring(pos.start, pos.end)
+      })
+  }
+
+  @Test
+  def rangePosOfHandler(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
+    check("try x catch h",
+      "try x catch h")
+    check("try x catch p.h",
+      "try x catch p.h")
+    check("try x catch (h)",
+      "try x catch (h")
+    check("try x catch ( h )",
+      "try x catch ( h")
+    check("try x catch { h }",
+      "try x catch { h")
+    check("try x catch { h; g }",
+      "try x catch { h; g }")
+    check("try x catch { val f = h; f }",
+      "try x catch { val f = h; f }")
+    check("try x catch {}",
+      "try x catch {}")
+    check("try x catch (e => h)",
+      "try x catch (e => h")
+    check("try x catch new P { }",
+      "try x catch new P { }")
+    check("try\n  x\ncatch\n  h",
+      "try\n  x\ncatch\n  h")
+    check("try x catch (try y catch (h))",
+      "try x catch (try y catch (h)", "try y catch (h")
+  }
+
+  @Test
+  def rangePosOfHandlerBeforeFinally(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
+    check("try x catch h finally y",
+      "try x catch h")
+    check("try { x } catch { h } finally { y }",
+      "try { x } catch { h")
+  }
+
+  @Test
+  def rangePosOfHandlerBeforeOtherCode(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
+    check("try x catch (h) // comment\n",
+      "try x catch (h")
+    check("{ try x catch (h)\n\n y }",
+      "try x catch (h")
+    check("{ try x catch (h); y }",
+      "try x catch (h")
+    check("c match { case 1 => try x catch (h) case 2 => y }",
+      "try x catch (h")
+    check("if (c) try x catch (h) else y",
+      "try x catch (h")
+    check("if (c) try x catch (h); else y",
+      "try x catch (h")
+    check("while (c) try x catch (h)",
+      "try x catch (h")
+    check("{ val (a, b), (c, d) = try x catch h; a }",
+      "try x catch h")
+  }
+
+  @Test
+  def rangePosOfHandlerWithCases(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
+    check("try x catch { case a => b; case c => d }",
+      "a => b", "c => d")
+  }
+
+  @Test
+  def validatePosOfHandler(): Unit = {
+    val compiler =
+      BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yvalidate-pos:parser")
+    import compiler.global._
+    def validate(expr: String): Option[String] =
+      try {
+        parseHandler(compiler, s"object O { def v = $expr }")
+        None
+      } catch {
+        case e: ValidateException => Some(e.getMessage)
+      }
+    for (expr <- List("try x catch h", "try x catch (h)", "try x catch { h } finally y",
+                      "try x catch { h; g }", "try x catch {}"))
+      assertEquals(expr, Some("Overlapping trees"), validate(expr))
+  }
+
+  @Test
+  def treeAtHandler(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    import compiler.global._
+    def check(expr: String, text: String, expected: String): Unit = {
+      val code = s"object O { def v = $expr }"
+      val body = parseHandler(compiler, code)
+      val start = code.indexOf(text, code.indexOf(expr))
+      val tree =
+        new Locator(Position.range(body.pos.source, start, start, start + 1)).locateIn(body)
+      assertEquals(text, expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("try x catch (h)", "try",
+      "CaseDef(try x catch (h)")
+    check("try x catch (h)", "x",
+      "CaseDef(try x catch (h)")
+    check("try x catch (h)", "catch",
+      "CaseDef(try x catch (h)")
+    check("try x catch (h)", "(",
+      "CaseDef(try x catch (h)")
+    check("try x catch (h)", "h)",
+      "Ident(h)")
+    check("try x catch (h)", ")",
+      "Try(try x catch (h))")
+    check("try x catch { h } finally y", "}",
+      "Try(try x catch { h } finally y)")
+    check("try x catch { h } finally y", "finally",
+      "Try(try x catch { h } finally y)")
+  }
+
+  @Test
+  def pointOfHandler(): Unit = {
+    val code = "object O { def v = try x catch (h) }"
+    def points(args: String): List[String] = {
+      val compiler = BytecodeTesting.newCompiler(extraArgs = s"-Ystop-after:parser $args")
+      val List((tryPos, List((casePos, bodyPos)))) =
+        handlers(compiler)(parseHandler(compiler, code)): @unchecked
+      List(tryPos, casePos, bodyPos).map(pos => code.substring(pos.point, pos.point + 2))
+    }
+    assertEquals(
+      List("tr", "tr", "h)"),
+      points("-Yrangepos"))
+    assertEquals(
+      List("tr", "tr", "h)"),
+      points("-Yrangepos:false"))
+  }
+
+  @Test
+  def offsetPosOfHandler(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
+    for (expr <- List("try x catch h", "try x catch { h } finally y"))
+      assertFalse(handlers(compiler)(parseHandler(compiler, s"object O { def v = $expr }"))
+        .flatMap(_._2).exists(_._1.isRange))
+  }
+
   /** The kind and the position of each call, closure and value of the `for` in `tree`. */
   private def forTrees(compiler: Compiler)(tree: compiler.global.Tree): List[(String, Position)] = {
     import compiler.global._
