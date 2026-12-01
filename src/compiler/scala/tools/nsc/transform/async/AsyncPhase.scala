@@ -181,8 +181,8 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
     // }
     //
     // The RHS of the method is transformed into a state machine with that transformation tailored by the
-    // `AsyncAttachment` (the await method, the post-ANF hook and so on). Local val/var/def/class/object trees that are referred to from multiple states
-    // are lifted into members of the enclosing class.
+    // `AsyncAttachment` (the await method, the post-ANF hook and so on). Local vals and vars that are referred to from multiple states
+    // are lifted into fields of the enclosing class.
     override def transform(tree: Tree): Tree =
       super.transform(tree) match {
         case cd: ClassDef if liftableMap.contains(cd.symbol) =>
@@ -274,30 +274,18 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
     //   - the rhs of ValDefs that initialize such fields is turned into an assignment to the field
     //   - a function reads the fields it refers to when it is created
     private class UseFields(initLocalTyper: analyzer.Typer, stateMachineClass: Symbol,
-                            applySym: Symbol, liftedSyms: Set[Symbol], selfSym: Symbol) extends explicitOuter.OuterPathTransformer(initLocalTyper) {
+                            applySym: Symbol, liftedSyms: Set[Symbol], selfSym: Symbol) extends TypingTransformer(initLocalTyper) {
       private def fieldSel(tree: Tree) = {
-        assert(currentOwner != NoSymbol, "currentOwner cannot be NoSymbol")
-        val outerOrThis =
-          if (selfSym != NoSymbol)
-            gen.mkAttributedIdent(selfSym)
-          else if (stateMachineClass == currentClass)
-            gen.mkAttributedThis(stateMachineClass)
-          else {
-            // These references need to be selected from an outer reference, because explicitouter
-            // has already run we must perform this transform explicitly here.
-            tree.symbol.makeNotPrivate(tree.symbol.owner)
-            outerPath(outerValue, currentClass.outerClass, stateMachineClass)
-          }
-        atPos(tree.pos)(Select(outerOrThis.setType(stateMachineClass.tpe), tree.symbol).setType(tree.symbol.tpe))
+        // Only the async method refers to lifted locals: lambdalift has passed them to everything nested in it
+        assert(currentClass == stateMachineClass || selfSym != NoSymbol, s"reference to ${tree.symbol} from $currentClass")
+        val thisRef = if (selfSym != NoSymbol) gen.mkAttributedIdent(selfSym) else gen.mkAttributedThis(stateMachineClass)
+        atPos(tree.pos)(Select(thisRef.setType(stateMachineClass.tpe), tree.symbol).setType(tree.symbol.tpe))
       }
       override def transform(tree: Tree): Tree = tree match {
         case ValDef(_, _, _, rhs) if liftedSyms(tree.symbol) && currentOwner == applySym =>
           // Drop the lifted definitions from the apply method
           val rhs1 = transform(rhs.changeOwner(tree.symbol, currentOwner))
           deriveTree(rhs1, definitions.UnitTpe)(t => treeCopy.Assign(rhs1, fieldSel(tree), adapt(t, tree.symbol.tpe)))
-        case _: DefTree if liftedSyms(tree.symbol) && currentOwner == applySym =>
-          // Drop the lifted definitions from the apply method
-          EmptyTree
         case md: MemberDef =>
           if (currentOwner == stateMachineClass) {
             if (liftedSyms(tree.symbol)) {
