@@ -88,13 +88,13 @@ class ParserTest extends BytecodeTesting {
     checkBinds("object O { f { case y @ Some(_) => } }",
       "y @ Some(_)")
     checkBinds("object O { f { case y @ (z: Int) => } }",
-      "y @ (z: Int", "z: Int")
+      "y @ (z: Int)", "z: Int")
     checkBinds("object O { f { case y @ ((_: Int)) => } }",
-      "y @ ((_: Int")
+      "y @ ((_: Int))")
     checkBinds("object O { f { case y @ ( _: Int ) => } }",
-      "y @ ( _: Int")
+      "y @ ( _: Int )")
     checkBinds("object O { f { case y @ (z @ (_: Int)) => } }",
-      "y @ (z @ (_: Int", "z @ (_: Int")
+      "y @ (z @ (_: Int))", "z @ (_: Int)")
     checkBinds("object O { f { case y @ (_, _) => } }",
       "y @ (_, _)")
     checkBinds("object O { f { case _ @ (z: Int) => } }",
@@ -104,15 +104,15 @@ class ParserTest extends BytecodeTesting {
   @Test
   def rangePosOfBindWithOperators(): Unit = {
     checkBinds("object O { f { case y @ ((_: Int) | (_: Long)) => } }",
-      "y @ ((_: Int) | (_: Long)")
+      "y @ ((_: Int) | (_: Long))")
     checkBinds("object O { f { case y @ (_: Int) | (_: Long) => } }",
-      "y @ (_: Int")
+      "y @ (_: Int)")
     checkBinds("object O { f { case y @ (_ :: _) => } }",
-      "y @ (_ :: _")
+      "y @ (_ :: _)")
     checkBinds("object O { f { case y @ (_) :: (_) => } }",
       "y @ (_) :: (_)")
     checkBinds("object O { f { case List(y @ (_: Int), z @ _*) => } }",
-      "y @ (_: Int", "z @ _*")
+      "y @ (_: Int)", "z @ _*")
   }
 
   @Test
@@ -120,17 +120,17 @@ class ParserTest extends BytecodeTesting {
     checkBinds("object O { f { case y @ <a>{_*}</a> => } }",
       "y @ <a>{_*}</a>")
     checkBinds("object O { f { case y @ (<a>{_*}</a>) => } }",
-      "y @ (<a>{_*}</a>")
+      "y @ (<a>{_*}</a>)")
   }
 
   @Test
   def rangePosOfBindInDefinition(): Unit = {
     checkBinds("object O { val y @ (Some(_)) = x }",
-      "y @ (Some(_)")
+      "y @ (Some(_))")
     checkBinds("object O { val (y @ (z: Int)) = 1 }",
-      "y @ (z: Int", "z: Int")
+      "y @ (z: Int)", "z: Int")
     checkBinds("object O { for (y @ (Some(_)) <- xs) yield y }",
-      "y @ (Some(_)")
+      "y @ (Some(_))")
   }
 
   @Test
@@ -148,11 +148,11 @@ class ParserTest extends BytecodeTesting {
       })
     }
     check("object O { def f = { val y @ (_: Int) = 1; y } }",
-      "y @ (_: Int")
+      "y @ (_: Int)")
     check("object O { def f = for (y @ (_: Int) <- List(1)) yield y }",
-      "y @ (_: Int")
+      "y @ (_: Int)")
     check("object O { def f(x: Any) = x match { case y @ (_: Int) => y } }",
-      "y @ (_: Int")
+      "y @ (_: Int)")
   }
 
   @Test
@@ -170,7 +170,7 @@ class ParserTest extends BytecodeTesting {
     check(code, "y", "Bind")
     check(code, "(", "Bind")
     check(code, "Int", "Ident")
-    check(code, ")", "CaseDef")
+    check(code, ")", "Bind")
   }
 
   @Test

@@ -2216,9 +2216,10 @@ self =>
       def pattern2(): Tree = pattern3() match {
         case p @ Ident(name) if in.token == AT =>
           in.nextToken()
-          val body = pattern3()
+          val pat = unstrippedPattern3()
+          val body = stripParens(pat)
           if (name == nme.WILDCARD) body
-          else atPos(p.pos.start, p.pos.start, body.pos.end) {
+          else atPos(p.pos.start, p.pos.start, pat.pos.end) {
             val t = Bind(name, body)
             body match {
               case Ident(nme.WILDCARD) if settings.warnUnusedPatVars || settings.warnPatternShadow => t.updateAttachment(NoWarnAttachment)
@@ -2233,7 +2234,9 @@ self =>
        *                |  SimplePattern {Id [nl] SimplePattern}
        *  }}}
        */
-      def pattern3(): Tree = {
+      def pattern3(): Tree = stripParens(unstrippedPattern3())
+
+      private def unstrippedPattern3(): Tree = {
         val top = simplePattern(() => badPattern3())
         val base = opstack
         // See scala/bug#3189, scala/bug#4832 for motivation. Cf scala/bug#3480 for counter-motivation.
@@ -2261,7 +2264,7 @@ self =>
           case next if isIdent && !isRawBar => pushOpInfo(next); loop(simplePattern(() => badPattern3()))
           case next                         => next
         }
-        checkWildStar orElse stripParens(loop(top))
+        checkWildStar orElse loop(top)
       }
 
       def badPattern3(): Tree = {
