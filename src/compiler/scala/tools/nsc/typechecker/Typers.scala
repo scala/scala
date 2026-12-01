@@ -5989,7 +5989,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
         val Try(block, catches, finalizer) = tree
         val block1   = typed(block, pt)
         val cases    = catches match {
-          case CaseDef(EmptyTree, EmptyTree, catchExpr) :: Nil =>
+          case (handler @ CaseDef(EmptyTree, EmptyTree, catchExpr)) :: Nil =>
             val e = typed(catchExpr, functionType(List(ThrowableTpe), pt))
             val catcher =
               if (isPartialFunctionType(e.tpe)) treeBuilder.makeCatchFromExpr(e)
@@ -5997,7 +5997,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
                 warn(e.pos, nme.WILDCARD)
                 treeBuilder.makeCatchFromFunc(e)
               }
-            catcher :: Nil
+            (if (useOffsetPositions) catcher else atPos(handler.pos)(catcher)) :: Nil
           case _ => catches
         }
         val catches1 = typedCases(cases, ThrowableTpe, pt)

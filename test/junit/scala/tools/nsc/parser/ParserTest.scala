@@ -700,29 +700,29 @@ class ParserTest extends BytecodeTesting {
     val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
     def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
     check("try x catch h",
-      "try x catch h")
+      "h")
     check("try x catch p.h",
-      "try x catch p.h")
+      "p.h")
     check("try x catch (h)",
-      "try x catch (h")
+      "(h)")
     check("try x catch ( h )",
-      "try x catch ( h")
+      "( h )")
     check("try x catch { h }",
-      "try x catch { h")
+      "{ h }")
     check("try x catch { h; g }",
-      "try x catch { h; g }")
+      "{ h; g }")
     check("try x catch { val f = h; f }",
-      "try x catch { val f = h; f }")
+      "{ val f = h; f }")
     check("try x catch {}",
-      "try x catch {}")
+      "{}")
     check("try x catch (e => h)",
-      "try x catch (e => h")
+      "(e => h)")
     check("try x catch new P { }",
-      "try x catch new P { }")
+      "new P { }")
     check("try\n  x\ncatch\n  h",
-      "try\n  x\ncatch\n  h")
+      "h")
     check("try x catch (try y catch (h))",
-      "try x catch (try y catch (h)", "try y catch (h")
+      "(try y catch (h))", "(h)")
   }
 
   @Test
@@ -730,9 +730,9 @@ class ParserTest extends BytecodeTesting {
     val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
     def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
     check("try x catch h finally y",
-      "try x catch h")
+      "h")
     check("try { x } catch { h } finally { y }",
-      "try { x } catch { h")
+      "{ h }")
   }
 
   @Test
@@ -740,21 +740,21 @@ class ParserTest extends BytecodeTesting {
     val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
     def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
     check("try x catch (h) // comment\n",
-      "try x catch (h")
+      "(h)")
     check("{ try x catch (h)\n\n y }",
-      "try x catch (h")
+      "(h)")
     check("{ try x catch (h); y }",
-      "try x catch (h")
+      "(h)")
     check("c match { case 1 => try x catch (h) case 2 => y }",
-      "try x catch (h")
+      "(h)")
     check("if (c) try x catch (h) else y",
-      "try x catch (h")
+      "(h)")
     check("if (c) try x catch (h); else y",
-      "try x catch (h")
+      "(h)")
     check("while (c) try x catch (h)",
-      "try x catch (h")
+      "(h)")
     check("{ val (a, b), (c, d) = try x catch h; a }",
-      "try x catch h")
+      "h")
   }
 
   @Test
@@ -779,7 +779,7 @@ class ParserTest extends BytecodeTesting {
       }
     for (expr <- List("try x catch h", "try x catch (h)", "try x catch { h } finally y",
                       "try x catch { h; g }", "try x catch {}"))
-      assertEquals(expr, Some("Overlapping trees"), validate(expr))
+      assertEquals(expr, None, validate(expr))
   }
 
   @Test
@@ -796,19 +796,19 @@ class ParserTest extends BytecodeTesting {
         s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
     }
     check("try x catch (h)", "try",
-      "CaseDef(try x catch (h)")
+      "Try(try x catch (h))")
     check("try x catch (h)", "x",
-      "CaseDef(try x catch (h)")
+      "Ident(x)")
     check("try x catch (h)", "catch",
-      "CaseDef(try x catch (h)")
+      "Try(try x catch (h))")
     check("try x catch (h)", "(",
-      "CaseDef(try x catch (h)")
+      "CaseDef((h))")
     check("try x catch (h)", "h)",
       "Ident(h)")
     check("try x catch (h)", ")",
-      "Try(try x catch (h))")
+      "CaseDef((h))")
     check("try x catch { h } finally y", "}",
-      "Try(try x catch { h } finally y)")
+      "CaseDef({ h })")
     check("try x catch { h } finally y", "finally",
       "Try(try x catch { h } finally y)")
   }
@@ -823,7 +823,7 @@ class ParserTest extends BytecodeTesting {
       List(tryPos, casePos, bodyPos).map(pos => code.substring(pos.point, pos.point + 2))
     }
     assertEquals(
-      List("tr", "tr", "h)"),
+      List("tr", "(h", "h)"),
       points("-Yrangepos"))
     assertEquals(
       List("tr", "tr", "h)"),

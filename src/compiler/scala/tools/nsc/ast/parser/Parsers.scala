@@ -1692,7 +1692,15 @@ self =>
         def parseTry = atPos(in.skipToken()) {
           val body = expr()
           val handler: List[CaseDef] =
-            if (in.token == CATCH) { in.nextToken(); makeMatchFromExpr(expr()) }
+            if (in.token == CATCH) {
+              in.nextToken()
+              val start = in.offset
+              makeMatchFromExpr(expr()) match {
+                case (cdef @ CaseDef(EmptyTree, EmptyTree, _)) :: Nil if !useOffsetPositions =>
+                  atPos(start)(cdef) :: Nil
+                case cases => cases
+              }
+            }
             else Nil
           val finalizer = in.token match {
             case FINALLY => in.nextToken() ; expr()

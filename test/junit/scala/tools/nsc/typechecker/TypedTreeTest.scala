@@ -253,30 +253,31 @@ class TypedTreeTest extends BytecodeTesting {
       newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos -language:implicitConversions")
     def check(expr: String, expected: String*): Unit = checkHandlers(compiler)(expr, expected: _*)
     check("try x catch h",
-      "CaseDef without position", "Bind without position")
+      "CaseDef(h)", "Bind at h")
     check("try x catch (h)",
-      "CaseDef without position", "Bind without position")
+      "CaseDef((h))", "Bind at (")
     check("try x catch { h } finally println()",
-      "CaseDef without position", "Bind without position")
+      "CaseDef({ h })", "Bind at {")
     check("try x catch { println(); h }",
-      "CaseDef without position", "Bind without position")
+      "CaseDef({ println(); h })", "Bind at {")
     check("try x catch f",
-      "CaseDef without position", "Bind without position")
+      "CaseDef(f)", "Bind at f")
     check("try x catch { f }",
-      "CaseDef without position", "Bind without position")
+      "CaseDef({ f })", "Bind at {")
     check("try x catch (t => x)",
-      "CaseDef without position", "Bind without position")
+      "CaseDef((t => x))", "Bind at (")
     check("try x catch recover",
-      "CaseDef without position", "Bind without position")
+      "CaseDef(recover)", "Bind at r")
     check("try x catch (\"s\")",
-      "CaseDef without position", "Bind without position")
+      "CaseDef((\"s\"))", "Bind at (")
     check("try x catch new PartialFunction[Throwable, Int] { def isDefinedAt(t: Throwable) = true; def apply(t: Throwable) = 2 }",
-      "CaseDef without position", "Bind without position")
+      "CaseDef(new PartialFunction[Throwable, Int] { def isDefinedAt(t: Throwable) = true; def apply(t: Throwable) = 2 })",
+      "Bind at n")
     check("while (x > 0) try x catch (h)",
-      "CaseDef without position", "Bind without position")
+      "CaseDef((h))", "Bind at (")
     check("{ val (a, b), (c, d) = try (x, x) catch (_ => (x, x)); a }",
-      "CaseDef without position", "Bind without position",
-      "CaseDef without position", "Bind without position")
+      "CaseDef at (", "Bind at (",
+      "CaseDef((_ => (x, x)))", "Bind at (")
     check("try x catch { case t: Throwable => x }",
       "CaseDef(t: Throwable => x)", "Bind(t: Throwable)")
   }
@@ -315,7 +316,7 @@ class TypedTreeTest extends BytecodeTesting {
       "{ val (a, b), (c, d) = try (x, x) catch (_ => (x, x)); a }",
     )
     for (expr <- exprs)
-      assertEquals(expr, Some("Unpositioned tree"), validate(expr))
+      assertEquals(expr, None, validate(expr))
   }
 
   @Test
@@ -337,15 +338,15 @@ class TypedTreeTest extends BytecodeTesting {
     check("try x catch (h)", "catch",
       "Try(try x catch (h))")
     check("try x catch (h)", "(",
-      "Try(try x catch (h))")
+      "CaseDef((h))")
     check("try x catch (h)", "h)",
-      "Try(try x catch (h))")
+      "Ident(h)")
     check("try x catch (h)", ")",
-      "Try(try x catch (h))")
+      "CaseDef((h))")
     check("try x catch { f }", "f",
-      "Try(try x catch { f })")
+      "Ident(f)")
     check("try x catch { f }", "}",
-      "Try(try x catch { f })")
+      "CaseDef({ f })")
   }
 
   @Test
