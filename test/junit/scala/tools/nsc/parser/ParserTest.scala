@@ -362,36 +362,36 @@ class ParserTest extends BytecodeTesting {
     check("val (a, b): T = (t)",
       "T = (t)")
     check("val (a, b), (c, d): T = (t)",
-      "T = (t)",
+      "transparent T = (t)",
       "T = (t)")
     check("val (a, b), (c, d), (e, f): T = { t }",
-      "T = { t }",
-      "T = { t }",
+      "transparent T = { t }",
+      "transparent T = { t }",
       "T = { t }")
     check("val Some(a), Some(b): Option[Int] = e",
-      "Option[Int] = e",
+      "transparent Option[Int] = e",
       "Option[Int] = e")
     check("val List(a), List(b): List[Int] = e",
-      "List[Int] = e",
+      "transparent List[Int] = e",
       "List[Int] = e")
     check("val (a, b), c: T = (t)",
-      "T = (t)")
+      "transparent T = (t)")
     check("val c, (a, b): T = (t)",
       "T = (t)")
     check("val (a, b), _: T = t",
-      "T = t",
+      "transparent T = t",
       "_: T")
     check("val Some(_), (a, b): T = t",
-      "T = t",
+      "transparent T = t",
       "T = t")
     check("var (a, b), (c, d): T = t",
-      "T = t",
+      "transparent T = t",
       "T = t")
     check("lazy val (a, b), (c, d): T = t",
-      "T = t",
+      "transparent T = t",
       "T = t")
     check("def f = { val (a, b), (c, d): T = t; a }",
-      "T = t",
+      "transparent T = t",
       "T = t")
   }
 
@@ -403,10 +403,10 @@ class ParserTest extends BytecodeTesting {
     check("val (a, b): T = <a/>",
       "T = <a/>")
     check("val (a, b), (c, d): T = <a/>",
-      "T = <a/>",
+      "transparent T = <a/>",
       "T = <a/>")
     check("val (a, b), (c, d): T = (<a/>)",
-      "T = (<a/>)",
+      "transparent T = (<a/>)",
       "T = (<a/>)")
   }
 
@@ -442,7 +442,7 @@ class ParserTest extends BytecodeTesting {
           case e: ValidateException => Some(e.getMessage)
         }
       for (definition <- cases)
-        assertEquals(s"$args: $definition", Some("Overlapping trees"), validate(definition))
+        assertEquals(s"$args: $definition", None, validate(definition))
     }
   }
 
@@ -470,9 +470,9 @@ class ParserTest extends BytecodeTesting {
       check("val (a, b), (c, d): (Int, Int) = (t)", "t);",
         "Ident(t)")
       check("val (a, b), c: (Int, Int) = (t)", "= (",
-        "Typed((Int, Int) = (t))")
+        "Block({ val (a, b), c: (Int, Int) = (t); 1 })")
       check("val (a, b), c: (Int, Int) = (t)", "(t",
-        "Typed((Int, Int) = (t))")
+        "Block({ val (a, b), c: (Int, Int) = (t); 1 })")
       check("val (a, b), c: (Int, Int) = (t)", "t);",
         "Ident(t)")
       check("val c, (a, b): (Int, Int) = (t)", "= (",

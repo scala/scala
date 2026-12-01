@@ -831,7 +831,9 @@ abstract class TreeGen {
         case Typed(expr, tpt) if !expr.isInstanceOf[Ident] =>
           val rhsTypedUnchecked =
             if (tpt.isEmpty) rhsUnchecked
-            else Typed(rhsUnchecked, tpt).setPos(rhsPos | tpt.pos)
+            // only the last pattern has an opaque ascription, see `typedPat` in the parser
+            else Typed(rhsUnchecked, tpt)
+              .setPos((rhsPos | tpt.pos).makeTransparentIf(pat.pos.isTransparent))
           (expr, rhsTypedUnchecked)
         case ok =>
           (ok, rhsUnchecked)
