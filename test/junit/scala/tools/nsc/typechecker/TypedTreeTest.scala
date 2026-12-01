@@ -1,9 +1,10 @@
 package scala.tools.nsc.typechecker
 
-import org.junit.Assert.{assertEquals, assertNotEquals}
+import org.junit.Assert.{assertEquals, assertFalse, assertNotEquals}
 import org.junit.Test
 
-import scala.tools.testkit.BytecodeTesting
+import scala.reflect.internal.util.Position
+import scala.tools.testkit.{BytecodeTesting, Compiler}
 import scala.tools.testkit.BytecodeTesting._
 
 class TypedTreeTest extends BytecodeTesting {
@@ -114,5 +115,105 @@ class TypedTreeTest extends BytecodeTesting {
       assertEquals(t.ref.symbol.fullName, "root.impl")
       assertNotEquals(NoPosition, t.pos)
     }
+  }
+
+  private def assignment(stat: String) =
+    s"""|class C { var v = 0; var l = List(1); def self = this }
+        |class Op { def +++(i: Int) = i }
+        |object O {
+        |  implicit def toOp(i: Int): Op = new Op
+        |  var w = 0
+        |  def f() = new C
+        |  def g(x: C): Unit = { var k = 0; $stat }
+        |}
+        |""".stripMargin
+
+  /** The kind and the position of the operators in `code`,
+   *  also where the typer applied them to types.
+   */
+  private def operators(compiler: Compiler, code: String): List[(String, Position)] = {
+    import compiler.global._
+    def isOperator(tree: Tree): Boolean = tree match {
+      case Select(_, name)   => name.startsWith(nme.PLUS)
+      case TypeApply(fun, _) => isOperator(fun)
+      case _                 => false
+    }
+    val run = compiler.newRun()
+    run.compileSources(newSourceFile(code) :: Nil)
+    compiler.checkReport()
+    run.units.next().body.collect { case t if isOperator(t) => (t.productPrefix, t.pos) }
+  }
+
+  private def checkOperators(compiler: Compiler)(stat: String, expected: String*): Unit = {
+    val code = assignment(stat)
+    val positions = operators(compiler, code)
+    assertEquals(expected.toList,
+      positions.map { case (kind, pos) => s"$kind(${code.substring(pos.start, pos.end)})" })
+    assertFalse(stat, positions.exists(_._2.isOpaqueRange))
+    assertEquals(stat, List(code.indexOf("+", code.indexOf(stat))),
+      positions.map(_._2.point).distinct)
+  }
+
+  @Test
+  def rangePosOfAssignmentOperator(): Unit = {
+    val compiler = newCompiler(
+      extraArgs = "-Ystop-after:typer -Yvalidate-pos:parser,typer -language:implicitConversions")
+    def check(stat: String, expected: String*): Unit = checkOperators(compiler)(stat, expected: _*)
+    check("x.v += 1",
+      "Select()")
+    check("x.v += (1)",
+      "Select()")
+    check("x.v.+=(1)",
+      "Select()")
+    check("x.l ++= List(2)",
+      "TypeApply()", "Select()")
+    check("x.v +++= 1",
+      "Select()")
+    check("k += 1",
+      "Select()")
+    check("w += 1",
+      "Select()")
+    check("x.self.v += 1",
+      "Select()")
+    check("f().v += 1",
+      "Select()")
+  }
+
+  @Test
+  def offsetPosOfAssignmentOperator(): Unit = {
+    val compiler =
+      newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos:false -language:implicitConversions")
+    def check(stat: String, expected: String*): Unit = checkOperators(compiler)(stat, expected: _*)
+    check("x.v += 1",
+      "Select()")
+    check("x.v.+=(1)",
+      "Select()")
+    check("x.l ++= List(2)",
+      "TypeApply()", "Select()")
+    check("k += 1",
+      "Select()")
+    check("f().v += 1",
+      "Select()")
+  }
+
+  @Test
+  def treeAtAssignmentOperator(): Unit = {
+    val compiler =
+      newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos -language:implicitConversions")
+    import compiler.global._
+    def check(stat: String, expected: String): Unit = {
+      val code = assignment(stat)
+      val run = compiler.newRun()
+      val src = newSourceFile(code)
+      run.compileSources(src :: Nil)
+      val start = code.indexOf("+", code.indexOf(stat))
+      val tree = new Locator(rangePos(src, start, start, start + 1)).locateIn(run.units.next().body)
+      assertEquals(expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("x.v += 1", "Apply(x.v += 1)")
+    check("x.l ++= List(2)", "Apply(x.l ++= List(2))")
+    check("k += 1", "Assign(k += 1)")
+    check("f().v += 1", "Block(f().v += 1)")
   }
 }
