@@ -2962,7 +2962,7 @@ self =>
               }
               placeholderParams = placeholderParams.tail
               (EmptyTree, x.pos, mods | Flags.DEFAULTINIT)
-            case x => (x, x.pos, mods)
+            case x => (x, x.pos | o2p(in.lastOffset), mods)
           }
         }
       // each valdef gets transparent defPos with point at name and NamePos

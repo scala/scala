@@ -82,24 +82,24 @@ class ParserTest extends BytecodeTesting {
       "Match((a, b) = t)",
       "ValDef(val (a, b) = t)", "ValDef(val (a, b) = t)")
     checkDefinition("val (a, b) = (t)",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
     checkDefinition("val (a, b) = ( t )",
-      "ValDef((a, b) = ( t)",
-      "Match((a, b) = ( t)",
+      "ValDef((a, b) = ( t ))",
+      "Match((a, b) = ( t ))",
       "ValDef(val (a, b) = ( t ))", "ValDef(val (a, b) = ( t ))")
     checkDefinition("val (a, b) = ((t))",
-      "ValDef((a, b) = ((t)",
-      "Match((a, b) = ((t)",
+      "ValDef((a, b) = ((t)))",
+      "Match((a, b) = ((t)))",
       "ValDef(val (a, b) = ((t)))", "ValDef(val (a, b) = ((t)))")
     checkDefinition("val (a, b) = (t, u)",
       "ValDef((a, b) = (t, u))",
       "Match((a, b) = (t, u))",
       "ValDef(val (a, b) = (t, u))", "ValDef(val (a, b) = (t, u))")
     checkDefinition("val (a, b) = { t }",
-      "ValDef((a, b) = { t)",
-      "Match((a, b) = { t)",
+      "ValDef((a, b) = { t })",
+      "Match((a, b) = { t })",
       "ValDef(val (a, b) = { t })", "ValDef(val (a, b) = { t })")
     checkDefinition("val (a, b) = { t; u }",
       "ValDef((a, b) = { t; u })",
@@ -111,82 +111,82 @@ class ParserTest extends BytecodeTesting {
   def rangePosOfPatternDefinitionWithOneVariable(): Unit = {
     checkDefinition("val Some(x) = (e)",
       "ValDef(val Some(x) = (e))",
-      "Match(Some(x) = (e)")
+      "Match(Some(x) = (e))")
     checkDefinition("val Some(x) = { e }",
       "ValDef(val Some(x) = { e })",
-      "Match(Some(x) = { e)")
+      "Match(Some(x) = { e })")
   }
 
   @Test
   def rangePosOfPatternDefinitionWithoutVariables(): Unit = {
     checkDefinition("val Some(_) = (e)",
       "ValDef(val Some(_) = (e))",
-      "Match(Some(_) = (e)")
+      "Match(Some(_) = (e))")
     checkDefinition("val _ = (e)",
       "ValDef(val _ = (e))",
-      "Match(_ = (e)")
+      "Match(_ = (e))")
   }
 
   @Test
   def rangePosOfPatternDefinitionWithModifiers(): Unit = {
     checkDefinition("var (a, b) = (t)",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(var (a, b) = (t))", "ValDef(var (a, b) = (t))")
     checkDefinition("lazy val (a, b) = (t)",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(lazy val (a, b) = (t))", "ValDef(lazy val (a, b) = (t))")
     checkDefinition("def f = { val (a, b) = (t); a }",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
     checkDefinition("def f = { lazy val (a, b) = (t); a }",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(lazy val (a, b) = (t))", "ValDef(lazy val (a, b) = (t))")
   }
 
   @Test
   def rangePosOfPatternDefinitionWithType(): Unit = {
     checkDefinition("val (a, b): T = (t)",
-      "ValDef((a, b): T = (t)",
-      "Match((a, b): T = (t)",
-      "Typed(T = (t)",
+      "ValDef((a, b): T = (t))",
+      "Match((a, b): T = (t))",
+      "Typed(T = (t))",
       "ValDef(val (a, b): T = (t))", "ValDef(val (a, b): T = (t))")
     checkDefinition("val Some(x): Option[Int] = (e)",
       "ValDef(val Some(x): Option[Int] = (e))",
-      "Match(Some(x): Option[Int] = (e)",
-      "Typed(Option[Int] = (e)")
+      "Match(Some(x): Option[Int] = (e))",
+      "Typed(Option[Int] = (e))")
   }
 
   @Test
   def rangePosOfPatternDefinitionWithSeveralPatterns(): Unit =
     checkDefinition("val (a, b), (c, d) = (t)",
-      "ValDef((a, b), (c, d) = (t)",
-      "Match((a, b), (c, d) = (t)",
+      "ValDef((a, b), (c, d) = (t))",
+      "Match((a, b), (c, d) = (t))",
       "ValDef(val (a, b), (c, d) = (t))", "ValDef(val (a, b), (c, d) = (t))",
-      "ValDef((c, d) = (t)",
-      "Match((c, d) = (t)",
+      "ValDef((c, d) = (t))",
+      "Match((c, d) = (t))",
       "ValDef(val (a, b), (c, d) = (t))", "ValDef(val (a, b), (c, d) = (t))")
 
   @Test
   def rangePosOfPatternDefinitionBeforeOtherCode(): Unit = {
     checkDefinition("val (a, b) = (t) // comment\n",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
     checkDefinition("val (a, b) = (t) /* comment */",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
     checkDefinition("val (a, b) = (t)\n\n  def w = 1",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))")
     checkDefinition("val (a, b) = (t); val z = 1",
-      "ValDef((a, b) = (t)",
-      "Match((a, b) = (t)",
+      "ValDef((a, b) = (t))",
+      "Match((a, b) = (t))",
       "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))",
       "ValDef(val z = 1)")
     checkDefinition("val (a, b) = t\n\n  def w = 1",
@@ -201,8 +201,8 @@ class ParserTest extends BytecodeTesting {
     compiler.newRun()
     assertEquals(
       List(
-        "ValDef((a, b) = (t)",
-        "Match((a, b) = (t)",
+        "ValDef((a, b) = (t))",
+        "Match((a, b) = (t))",
         "ValDef(val (a, b) = (t))", "ValDef(val (a, b) = (t))"),
       rangesOfDefinitions(code,
         compiler.global.newUnitParser(code).parseStats().flatMap(definitionTrees(compiler)(_))))
@@ -219,8 +219,8 @@ class ParserTest extends BytecodeTesting {
       "Match((a, b) = <a/>)",
       "ValDef(val (a, b) = <a/>)", "ValDef(val (a, b) = <a/>)")
     checkDefinition("val (a, b) = (<a/>)",
-      "ValDef((a, b) = (<a/>)",
-      "Match((a, b) = (<a/>)",
+      "ValDef((a, b) = (<a/>))",
+      "Match((a, b) = (<a/>))",
       "ValDef(val (a, b) = (<a/>))", "ValDef(val (a, b) = (<a/>))")
   }
 
@@ -266,15 +266,15 @@ class ParserTest extends BytecodeTesting {
       })
     }
     check("val (a, b) = (t)",
-      "(a, b) = (t")
+      "(a, b) = (t)")
     check("var (a, b) = { t }",
-      "(a, b) = { t")
+      "(a, b) = { t }")
     check("val (a, b): (Int, Int) = (t)",
-      "(a, b): (Int, Int) = (t")
+      "(a, b): (Int, Int) = (t)")
     check("def f = { val (a, b) = (t); a }",
-      "(a, b) = (t")
+      "(a, b) = (t)")
     check("def f = { lazy val (a, b) = (t); a }",
-      "(a, b) = (t")
+      "(a, b) = (t)")
   }
 
   @Test
@@ -286,7 +286,7 @@ class ParserTest extends BytecodeTesting {
     compiler.newRun().compileSources(newSourceFile(code) :: Nil)
     val List(pos) = reporter.asInstanceOf[StoreReporter].infos.toList.map(_.pos): @unchecked
     assertEquals(
-      "Some(_) = (Option(1)",
+      "Some(_) = (Option(1))",
       code.substring(pos.start, pos.end))
     assertEquals(code.indexOf("(_"), pos.point)
   }
@@ -314,9 +314,9 @@ class ParserTest extends BytecodeTesting {
     check("val (a, b): T = (t)", "= (t",
       "Ident(t)")
     check("val (a, b): T = (t)", "= (t)",
-      "Block({ val (a, b): T = (t); 1 })")
+      "Typed(T = (t))")
     check("val Some(x): T = (e)", "= (e)",
-      "ValDef(val Some(x): T = (e))")
+      "Typed(T = (e))")
   }
 
   @Test
@@ -339,8 +339,8 @@ class ParserTest extends BytecodeTesting {
     val code = "object O { val (a, b) = (t ++ u) }"
     assertEquals(
       List(
-        "ValDef((a, b) = (t ++ u)",
-        "Match((a, b) = (t ++ u)"),
+        "ValDef((a, b) = (t ++ u))",
+        "Match((a, b) = (t ++ u))"),
       rangesOfDefinitions(code, parseDefinitions(compiler, code)))
   }
 
