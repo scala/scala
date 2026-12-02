@@ -1660,4 +1660,79 @@ class ParserTest extends BytecodeTesting {
         s"${code.substring(pos.start, pos.end)} at ${code.drop(pos.point).takeWhile(_ != ' ')}"
     })
   }
+
+  /** The kind and the range of each tree in the patterns of the cases in `code`. */
+  private def rangesOfCasePatterns(compiler: Compiler, code: String): List[String] = {
+    import compiler.global._
+    val run = compiler.newRun()
+    run.compileSources(newSourceFile(code) :: Nil)
+    assertFalse(code, reporter.hasErrors)
+    run.units.next().body.collect { case t: CaseDef => t.pat }.flatMap(_.collect {
+      case t if t.pos.isOpaqueRange =>
+        s"${t.productPrefix}(${code.substring(t.pos.start, t.pos.end)})"
+    })
+  }
+
+  @Test
+  def rangePosOfXmlPattern(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(code: String, expected: String*): Unit =
+      assertEquals(code, expected.toList, rangesOfCasePatterns(compiler, code))
+    check("object O { f { case 1 | <a/> => } }",
+      "Alternative(1 | <a/> )", "Literal(1)", "Apply(<a/>)")
+    check("object O { f { case 1 :: <a/> => } }",
+      "Apply(1 :: <a/> )", "Literal(1)", "Apply(<a/>)")
+    check("object O { f { case y @ <a/> => } }",
+      "Bind(y @ <a/>)", "Apply(<a/>)")
+    check("object O { f { case 1 | <a/>=> } }",
+      "Alternative(1 | <a/>)", "Literal(1)", "Apply(<a/>)")
+    check("object O { f { case <a>{ 1 | <b/> }</a> => } }",
+      "Apply(<a>{ 1 | <b/> }</a>)", "Alternative(1 | <b/> )", "Literal(1)", "Apply(<b/>)")
+    check("object O { val <a/> = e }",
+      "Apply(<a/>)")
+    check("object O { val 1 :: <a/> = e }",
+      "Apply(1 :: <a/> )", "Literal(1)", "Apply(<a/>)")
+    check("object O { for (1 :: <a/> <- xs) yield 1 }",
+      "Apply(1 :: <a/> )", "Literal(1)", "Apply(<a/>)")
+  }
+
+  @Test
+  def rangePosOfXmlPatternBeforeOtherCode(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    def check(code: String, expected: String*): Unit =
+      assertEquals(code, expected.toList, rangesOfCasePatterns(compiler, code))
+    check("object O { f { case 1 | <a/> /* c */ => } }",
+      "Alternative(1 | <a/> )", "Literal(1)", "Apply(<a/>)")
+    check("object O { f { case 1 | <a/>\n  => } }",
+      "Alternative(1 | <a/>\n  )", "Literal(1)", "Apply(<a/>)")
+    check("object O { f { case 1 | <a/>\r\n  => } }",
+      "Alternative(1 | <a/>\r\n  )", "Literal(1)", "Apply(<a/>)")
+  }
+
+  @Test
+  def truncatedXmlPattern(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    import compiler.global._
+    val run = compiler.newRun()
+    run.compileSources(newSourceFile("object O { f { case 1 | <a>") :: Nil)
+    assertTrue(
+      reporter.asInstanceOf[StoreReporter].infos.exists(_.msg == "input ended while parsing XML"))
+  }
+
+  @Test
+  def treeAtEndOfXmlPattern(): Unit = {
+    import compiler.global._
+    def check(code: String, text: String, expected: String): Unit = {
+      val run = compiler.newRun()
+      val src = newSourceFile(code)
+      run.compileSources(src :: Nil)
+      val end = code.indexOf(text) + text.length
+      val tree = new Locator(rangePos(src, end - 1, end - 1, end)).locateIn(run.units.next().body)
+      assertEquals(text, expected, tree.productPrefix)
+    }
+    val code = "object O { f { case 1 | <a/> => } }"
+    check(code, "1", "Literal")
+    check(code, "<a/>", "Apply")
+    check(code, "<a/> ", "Alternative")
+  }
 }
