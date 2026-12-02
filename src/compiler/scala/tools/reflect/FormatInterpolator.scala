@@ -232,10 +232,10 @@ abstract class FormatInterpolator {
         expr.setPos(c.macroApplication.pos.makeTransparent)
       }
 
-    // `%s` formats a Formattable with `formatTo`, and any other value as concatenating it does. The value's
-    // class decides, so check it at run time unless the type tells: a value of a final class that is not a
-    // Formattable cannot be one, nor can an Option, but a subclass of a case class can. The test is of an
-    // Any, as testing a sealed type compiled in this run would later warn that it is fruitless.
+    // `%s` calls `formatTo` on a Formattable and `toString` on anything else. That depends on the runtime
+    // class, so emit an instanceof check unless the static type rules it out (e.g. a final class, or a
+    // sealed type like Option). The check is on the value upcast to Any: if it used a sealed type from
+    // this compilation run, the compiler would later warn that the check is fruitless.
     private def asString(actual: Tree): Tree = {
       val tpe = actual.tpe.dealiasWiden
       def formatted(t: Tree) = formatCall("%s", t :: Nil)
