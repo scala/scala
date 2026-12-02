@@ -550,6 +550,60 @@ class DeterminismTest {
     test(List(code))
   }
 
+  @Test def testSpecializedOverrideCallSite(): Unit = {
+    // `IntBox.get` has no specialized type variables in its info, so transforming the call reads `overloads` directly.
+    // That map is filled by the info transform of `IntBox`, so it only finds `get$mcI$sp` if `IntBox` was forced first.
+    def code = List[SourceFile](
+      source("a.scala",
+        """
+          |class Box[@specialized(Int) T] { def get: T = ??? }
+          |class IntBox extends Box[Int] { override def get: Int = 1 }
+      """.stripMargin),
+      source("b.scala", "object Use { def use = new IntBox().get }")
+    )
+    test(List(code))
+  }
+
+  @Test def testSpecializedOverrideCallSiteSubclass(): Unit = {
+    // A subclass of `IntBox` forces `IntBox`'s info as a parent, so without forcing at the call site the call in
+    // `Use` would depend on whether `Sub`'s unit came first.
+    def code = List[SourceFile](
+      source("a.scala",
+        """
+          |class Box[@specialized(Int) T] { def get: T = ??? }
+          |class IntBox extends Box[Int] { override def get: Int = 1 }
+      """.stripMargin),
+      source("s.scala", "class Sub extends IntBox { def x = get }"),
+      source("b.scala", "object Use { def use(s: Sub) = s.get + new IntBox().get }")
+    )
+    test(List(code))
+  }
+
+  @Test def testSpecializedOverrideCallSiteSeparate(): Unit = {
+    // The same with the classes defining the overrides on the classpath: a class extending `Int => Int`, and one
+    // extending a specialized trait at `Int`, like `IntStepper`.
+    def lib = List[SourceFile](
+      source("lib.scala",
+        """
+          |class Box[@specialized(Int) T] { def get: T = ??? }
+          |class IntBox extends Box[Int] { override def get: Int = 1 }
+          |trait F extends (Int => Int) { override def apply(x: Int): Int = x }
+          |trait St[@specialized(Int) A] { def next(): A }
+          |trait IntSt extends St[Int] { override def next(): Int = 0 }
+      """.stripMargin)
+    )
+    def code = List[SourceFile](
+      source("s.scala",
+        """
+          |class Sub extends IntBox { override def get: Int = 2 }
+          |class G extends F
+          |class Impl extends IntSt
+      """.stripMargin),
+      source("b.scala", "object Use { def use(b: IntBox, f: F, s: IntSt) = b.get + f(1) + s.next() }")
+    )
+    test(List(lib, code))
+  }
+
   def source(name: String, code: String): SourceFile = new BatchSourceFile(name, code)
 }
 

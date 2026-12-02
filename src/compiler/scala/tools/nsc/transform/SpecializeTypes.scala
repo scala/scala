@@ -85,8 +85,25 @@ abstract class SpecializeTypes extends InfoTransform with TypingTransformers {
   // read-only map, where missing value defaults to empty immutable.Map
   def specializationOf(sym: Symbol) = specializedClass.getOrElse(sym, Map.empty[TypeEnv, Symbol])
 
-  /** Map a method symbol to a list of its specialized overloads in the same class. */
-  private val overloads = perRunCaches.newMap[Symbol, List[Overload]]() withDefaultValue Nil
+  /** Map a method symbol to a list of its specialized overloads in the same class.
+   *
+   *  The map is filled by the info transform of the method's class, so `apply` forces that info first. Without this,
+   *  whether a call is rewritten to the overload would depend on the order of the units: a class defined in a later unit
+   *  that nothing has forced yet would appear to have no overloads.
+   *
+   *  The info is forced only when the info transform could add overloads to the class (`mayNeedSpecialization`).
+   *  Forcing the info of any other class would needlessly complete all of its members, which for a class unpickled
+   *  from TASTy can report errors for members the program never uses.
+   */
+  private object overloads {
+    private val map = perRunCaches.newMap[Symbol, List[Overload]]() withDefaultValue Nil
+    def add(method: Symbol, om: Overload): Unit = map(method) ::= om
+    def apply(method: Symbol): List[Overload] = {
+      val owner = method.owner
+      if (owner.isClass && !owner.isJavaDefined && enteringSpecialize(mayNeedSpecialization(owner))) owner.info
+      map(method)
+    }
+  }
 
   /** Map a symbol to additional information on specialization. */
   private val info = perRunCaches.newMap[Symbol, SpecializedInfo]()
@@ -187,7 +204,7 @@ abstract class SpecializeTypes extends InfoTransform with TypingTransformers {
   private def newOverload(method: Symbol, specializedMethod: Symbol, env: TypeEnv) = {
     assert(!specializedMethod.isOverloaded, specializedMethod.defString)
     val om = Overload(specializedMethod, env)
-    overloads(method) ::= om
+    overloads.add(method, om)
     om
   }
 
@@ -1285,6 +1302,28 @@ abstract class SpecializeTypes extends InfoTransform with TypingTransformers {
     || tp.typeSymbol.isPackageClass
   )
 
+  /** Classes that have a specialized type parameter or declare a method with one. */
+  private val declaresSpecialized = perRunCaches.newAnyRefMap[Symbol, Boolean]()
+
+  /** Can `specializeClass` or `specialOverrides` find anything in `clazz`? Only if `clazz` is
+   *  nested in a specialized class, or if it or one of its base classes has a specialized type
+   *  parameter or declares a method with one. Most classes have neither, and for them the
+   *  per-member work of both would come up empty.
+   *
+   *  Java and Scala 3 classes are never specialized, so their members are not inspected.
+   *  Besides saving the work, this avoids completing the signatures of TASTy members that
+   *  nothing else uses: the TASTy unpickler reports unsupported Scala 3 types only when such
+   *  a signature is completed.
+   */
+  private def mayNeedSpecialization(clazz: Symbol): Boolean =
+    mayNeedSpecializationCache.getOrElseUpdate(clazz, typeEnv(clazz).nonEmpty || clazz.info.baseClasses.exists { bc =>
+      declaresSpecialized.getOrElseUpdate(bc,
+        !(bc.isJavaDefined || bc.isScala3Defined) && (
+          bc.typeParams.exists(_.isSpecialized) ||
+            bc.info.decls.exists(m => m.isMethod && enteringTyper(m.typeParams.exists(_.isSpecialized)))))
+    })
+  private val mayNeedSpecializationCache = perRunCaches.newAnyRefMap[Symbol, Boolean]()
+
   /** Type transformation. It is applied to all symbols, compiled or loaded.
    *  If it is a 'no-specialization' run, it is applied only to loaded symbols.
    */
@@ -1314,7 +1353,11 @@ abstract class SpecializeTypes extends InfoTransform with TypingTransformers {
               if (tparams.nonEmpty) "(poly) " else "", clazz, parents1)
             )
           }
-          val newScope = newScopeWith(specializeClass(clazz, typeEnv(clazz)) ++ specialOverrides(clazz): _*)
+          val newScope =
+            if (mayNeedSpecialization(clazz))
+              newScopeWith(specializeClass(clazz, typeEnv(clazz)) ++ specialOverrides(clazz): _*)
+            else
+              decls.cloneScope
           // If tparams.isEmpty, this is just the ClassInfoType.
           GenPolyType(tparams, ClassInfoType(parents1, newScope, clazz))
         }
