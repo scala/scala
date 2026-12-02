@@ -404,18 +404,23 @@ trait MarkupParsers {
     /** @see xmlPattern. resynchronizes after successful parse
      *  @return this xml pattern
      */
-    def xLiteralPattern: Tree = xLiteralCommon(
-      () => {
+    def xLiteralPattern: Tree = {
+      var end = -1
+      val f: () => Tree = () => {
         input = parser.in
         saving[Boolean, Tree](handle.isPattern, handle.isPattern = _) {
           handle.isPattern = true
           val tree = xPattern
+          end = curOffset
           xSpaceOpt()
           tree
         }
-      },
-      msg => parser.syntaxError(curOffset, msg)
-    )
+      }
+      val tree = xLiteralCommon(f, parser.syntaxError(curOffset, _))
+      // the space that `xSpaceOpt` skipped is not part of the pattern
+      if (end >= 0) parser.in.lastOffset = end
+      tree
+    }
 
     def escapeToScala[A](op: => A, kind: String) = {
       xEmbeddedBlock = false

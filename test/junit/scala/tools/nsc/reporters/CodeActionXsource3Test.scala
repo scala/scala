@@ -110,6 +110,8 @@ class CodeActionXsource3Test extends AbstractCodeActionTest {
     assertCodeSuggestion("class C { List apply[Int] 1 }", "class C { List.apply[Int](1) }")
     assertCodeSuggestion("class C { List apply 1 map[Int] identity }", "class C { (List apply 1).map[Int](identity) }")
     assertCodeSuggestion("class C { List apply 1 map[Int] (_ + 1) }", "class C { (List apply 1).map[Int](_ + 1) }")
+    assertCodeSuggestion("class C { { List } apply[Int] 1 }",
+      "class C { List.apply[Int](1) }")
   }
 
   @Test

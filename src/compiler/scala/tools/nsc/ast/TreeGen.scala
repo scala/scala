@@ -236,7 +236,7 @@ abstract class TreeGen extends scala.reflect.internal.TreeGen with TreeDSL {
     }
     val prefix = vdefs.toList
     val containing = within(exprs1.toList)
-    ensureNonOverlapping(containing, exprs)
+    ensureNonOverlapping(containing, prefix.map(_.rhs))
     if (prefix.isEmpty) containing
     else Block(prefix, containing) setPos (prefix.head.pos union containing.pos)
   }
