@@ -1612,17 +1612,17 @@ class ParserTest extends BytecodeTesting {
       assertFalse(code, compiler.global.reporter.hasErrors)
     }
     check("package object a0 { def x = 1 }",
-      "PackageDef(package object a0 { def x = 1 }) at object",
-      "Ident at object")
+      "PackageDef(package object a0 { def x = 1 }) at a0",
+      "Ident at a0")
     check("package p\npackage object a1 { def x = 1 }",
-      "PackageDef(package object a1 { def x = 1 }) at object",
-      "Ident at object")
+      "PackageDef(package object a1 { def x = 1 }) at a1",
+      "Ident at a1")
     check("class A\npackage object a2 { def x = 1 }",
-      "PackageDef(package object a2 { def x = 1 }) at object",
-      "Ident at object")
+      "PackageDef(package object a2 { def x = 1 }) at a2",
+      "Ident at a2")
     check("/** A package. */\npackage object a3 { def x = 1 }",
-      "PackageDef(package object a3 { def x = 1 }) at object",
-      "Ident at object")
+      "PackageDef(package object a3 { def x = 1 }) at a3",
+      "Ident at a3")
   }
 
   @Test
@@ -1630,8 +1630,8 @@ class ParserTest extends BytecodeTesting {
     val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
     val code = "package object { def x = 1 }"
     assertEquals(List(
-      "PackageDef(package object { def x = 1 }) at object",
-      "Ident at object"),
+      "PackageDef(package object { def x = 1 }) at {",
+      "Ident at {"),
       packageObjects(compiler, code))
     assertTrue(compiler.global.reporter.hasErrors)
   }
@@ -1654,7 +1654,7 @@ class ParserTest extends BytecodeTesting {
     val run = compiler.newRun()
     run.compileSources(newSourceFile(code) :: Nil)
     assertFalse(reporter.hasErrors)
-    assertEquals(List("package object a0 { def x = 1 } at object"), run.units.next().body.collect {
+    assertEquals(List("package object a0 { def x = 1 } at a0"), run.units.next().body.collect {
       case t: PackageDef if t.pid.name == TermName("a0") =>
         val pos = t.symbol.pos
         s"${code.substring(pos.start, pos.end)} at ${code.drop(pos.point).takeWhile(_ != ' ')}"

@@ -3320,7 +3320,7 @@ self =>
      */
     def packageObjectDef(start: Offset): PackageDef = {
       val defn   = objectDef(in.offset, NoMods, isPackageObject = true)
-      val pidPos = o2p(defn.pos.start)
+      val pidPos = o2p(defn.pos.point)
       val pkgPos = r2p(start, pidPos.point)
       gen.mkPackageObject(defn, pidPos, pkgPos)
     }
