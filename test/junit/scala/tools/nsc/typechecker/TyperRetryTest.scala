@@ -172,49 +172,49 @@ class TyperRetryTest extends RunTesting {
   @Test
   def partialFunction(): Unit = {
     def load() = run("List(new L).map(l => l.ov(os.collect { case Some(v) => v })).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(1, load())
   }
 
   @Test
   def partialFunctionOutsideLambda(): Unit = {
     def load() = run("(new L).ov(os.collect { case Some(v) => v })")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(1, load())
   }
 
   @Test
   def partialFunctionCaseWithVal(): Unit = {
     def load() = run("List(new L).map(l => l.ov(os.collect { case Some(v) => val w = v + 1; w })).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(2, load())
   }
 
   @Test
   def partialFunctionCaseWithLambda(): Unit = {
     def load() = run("List(new L).map(l => l.ov(os.collect { case Some(v) => List(1).map(_ + v).sum })).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(2, load())
   }
 
   @Test
   def partialFunctionInEtaExpansion(): Unit = {
     def load() = run("List(new A).map(a => a.ov(g(os.collect { case Some(v) => v }.sum) _)).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(3, load())
   }
 
   @Test
   def lambdaAsPartialFunction(): Unit = {
     def load() = run("(new L).ov(os.collect(p => p match { case Some(v) => v }))")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(1, load())
   }
 
   @Test
   def lambdaAsPartialFunctionCaseReadsParameter(): Unit = {
     def load() = run("(new L).ov(os.collect(p => p match { case Some(v) => v + p.size }))")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(2, load())
   }
 
   @Test
   def lambdaAsPartialFunctionWithoutMatch(): Unit = {
     def load() = run("(new L).ov(os.collect(p => p.get))")
-    assertEquals("Could not find proxy for p", load())
+    assertEquals(1, load())
   }
 
   @Test

@@ -2783,6 +2783,8 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
 
       // need to duplicate the cases before typing them to generate the apply method, or the symbols will be all messed up
       val casesTrue = cases.map(deriveCaseDef(_)(x => atPos(x.pos.focus)(TRUE)).duplicate)
+      // type a copy, as typedVirtualizedMatch does; on a retry, the cases hold the binders of the failed attempt
+      def casesCopy = cases.map(duplicateAndKeepPositions).asInstanceOf[List[CaseDef]]
 
       // must generate a new tree every time
       def selector(paramSym: Symbol): Tree = gen.mkUnchecked(
@@ -2836,7 +2838,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
         // First, type without the default case; only the cases provided
         // by the user are typed. The LUB of these becomes `B`, the lower
         // bound of `B1`, which in turn is the result type of the default case
-        val match0 = methodBodyTyper.typedMatch(selector(x), cases, mode, resTp)
+        val match0 = methodBodyTyper.typedMatch(selector(x), casesCopy, mode, resTp)
         val matchResTp = match0.tpe
 
         B1 setInfo TypeBounds.lower(matchResTp) // patch info
@@ -2929,7 +2931,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
         val methodBodyTyper = synthMethodTyper(methodSym)
         if (!paramSynthetic) methodBodyTyper.context.scope enter paramSym
 
-        val match_ = methodBodyTyper.typedMatch(selector(paramSym), cases, mode, resTp)
+        val match_ = methodBodyTyper.typedMatch(selector(paramSym), casesCopy, mode, resTp)
 
         val matchResTp = match_.tpe
         methodSym setInfo MethodType(List(paramSym), matchResTp) // patch info
