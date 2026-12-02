@@ -226,13 +226,13 @@ class TyperRetryTest extends RunTesting {
   @Test
   def tupledAfterDefaultsInQualifier(): Unit = {
     def load() = run("in { val f = new Foo; f.foo().run().bar() }")
-    assertEquals("Could not find proxy for val f", load())
+    assertEquals((), load())
   }
 
   @Test
   def tupledAfterDefaultsInQualifierInLambda(): Unit = {
     def load() = run("List(1).map { _ => val f = new Foo; f.foo().run().bar() }.head")
-    assertEquals("Could not find proxy for val f", load())
+    assertEquals((), load())
   }
 
   @Test
@@ -244,19 +244,19 @@ class TyperRetryTest extends RunTesting {
   @Test
   def tupledAfterNamesInQualifier(): Unit = {
     def load() = run("in { val f = new Foo; f.foo().named(y = 1, x = 2).bar() }")
-    assertEquals("Could not find proxy for val f", load())
+    assertEquals((), load())
   }
 
   @Test
   def tupledAfterDefaultInLaterClauseOfQualifier(): Unit = {
     def load() = run("in { val f = new Foo; f.foo().run2(1)().bar() }")
-    assertEquals("Could not find proxy for val f", load())
+    assertEquals((), load())
   }
 
   @Test
   def tupledAfterDefaultsInBlockQualifier(): Unit = {
     def load() = run("in { val f = new Foo; { val t = f.foo(); t }.run().bar() }")
-    assertEquals("Could not find proxy for val f", load())
+    assertEquals((), load())
   }
 
   @Test
@@ -268,19 +268,19 @@ class TyperRetryTest extends RunTesting {
   @Test
   def tupledAfterNamesInEarlierArgument(): Unit = {
     def load() = run("""in { k(hn(y = { print(""); 1 }, x = 2))() }""")
-    assertEquals("key not found: value x$1", load())
+    assertEquals(3, load())
   }
 
   @Test
   def tupledAfterNamesInEarlierArgumentInLambda(): Unit = {
     def load() = run("""List(1).map(_ => k(hn(y = { print(""); 1 }, x = 2))()).head""")
-    assertEquals("key not found: value x$1", load())
+    assertEquals(3, load())
   }
 
   @Test
   def tupledAfterDefaultsInEarlierArgument(): Unit = {
     def load() = run("in { val f = new Foo; k(f.foo().num())() }")
-    assertEquals("Could not find proxy for val f", load())
+    assertEquals(0, load())
   }
 
   @Test
@@ -298,13 +298,13 @@ class TyperRetryTest extends RunTesting {
   @Test
   def viewAfterDefaultsWithMatchQualifier(): Unit = {
     def load() = run("List(1).map(_ => (Option(new B) match { case Some(b) => b; case _ => new B }).ov((x: Int) => x + 1)).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(3, load())
   }
 
   @Test
   def viewAfterDefaultsWithBlockQualifier(): Unit = {
     def load() = run("""List(1).map(_ => { print(""); val b = new B; b }.ov((x: Int) => x + 1)).head""")
-    assertEquals("key not found: value b", load())
+    assertEquals(3, load())
   }
 
   @Test
@@ -316,7 +316,7 @@ class TyperRetryTest extends RunTesting {
   @Test
   def viewAfterDefaultsInQualifierChain(): Unit = {
     def load() = run("in { val f = new Foo; f.foo().runB().ov((x: Int) => x + 1) }")
-    assertEquals("Could not find proxy for val f", load())
+    assertEquals(3, load())
   }
 
   @Test
