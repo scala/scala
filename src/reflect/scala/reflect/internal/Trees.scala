@@ -1659,14 +1659,15 @@ trait Trees extends api.Trees {
     protected val changedSymbols = mutable.Set.empty[Symbol]
     protected val treeTypes = mutable.Set.empty[Type]
 
-    def change(sym: Symbol): Unit = {
-      if (sym != NoSymbol && sym.owner == oldowner) {
-        sym.owner = newowner
-        changedSymbols += sym
-        if (sym.isModule) {
-          sym.moduleClass.owner = newowner
-          changedSymbols += sym.moduleClass
-        }
+    def change(sym: Symbol): Unit =
+      if (sym != NoSymbol && sym.owner == oldowner) move(sym)
+
+    protected def move(sym: Symbol): Unit = {
+      sym.owner = newowner
+      changedSymbols += sym
+      if (sym.isModule) {
+        sym.moduleClass.owner = newowner
+        changedSymbols += sym.moduleClass
       }
     }
 
