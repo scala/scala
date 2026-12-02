@@ -1735,4 +1735,251 @@ class ParserTest extends BytecodeTesting {
     check(code, "<a/>", "Apply")
     check(code, "<a/> ", "CaseDef")
   }
+
+  /** The kind and position of each operation, selection, ascription and block in `expr`,
+   *  a method's right side.
+   */
+  private def operandTrees(compiler: Compiler, expr: String): List[(String, Position)] = {
+    import compiler.global._
+    val run = compiler.newRun()
+    run.compileSources(newSourceFile(s"object O { def v = $expr }") :: Nil)
+    assertFalse(expr, reporter.hasErrors)
+    run.units.next().body.collect {
+      case t: DefDef if t.name == TermName("v") => t.rhs
+    }.head.collect {
+      case t @ (_: Apply | _: Select | _: TypeApply | _: Typed | _: Annotated |
+                _: Match | _: Assign | _: Function | _: Block | _: ValDef)
+        if t.pos.isDefined => (t.productPrefix, t.pos)
+    }
+  }
+
+  /** Each tree of `operandTrees`: its kind and range, in angle brackets if transparent,
+   *  or the word at its offset.
+   */
+  private def operandPositions(compiler: Compiler, expr: String): List[String] = {
+    val code = s"object O { def v = $expr }"
+    operandTrees(compiler, expr).map {
+      case (kind, pos) if pos.isOpaqueRange => s"$kind(${code.substring(pos.start, pos.end)})"
+      case (kind, pos) if pos.isRange       => s"$kind<${code.substring(pos.start, pos.end)}>"
+      case (kind, pos)                      => s"$kind at ${operandWordAt(code, pos.point)}"
+    }
+  }
+
+  private def operandWordAt(code: String, offset: Int): String = {
+    val word = code.drop(offset).takeWhile(Character.isJavaIdentifierPart)
+    if (word.isEmpty) code.substring(offset, offset + 1) else word
+  }
+
+  private def checkOperands(compiler: Compiler)(expr: String, expected: String*): Unit =
+    assertEquals(expr, expected.toList, operandPositions(compiler, expr))
+
+  @Test
+  def rangePosOfInfixOperationOnBlock(): Unit = {
+    def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
+    check("{ x } + y",
+      "Apply(x } + y)", "Select(x } +)")
+    check("{ x } + y + z",
+      "Apply(x } + y + z)", "Select(x } + y +)", "Apply(x } + y)", "Select(x } +)")
+    check("a + { b } * c",
+      "Apply(a + { b } * c)", "Select(a +)", "Apply(b } * c)", "Select(b } *)")
+    check("{ x } +: r",
+      "Block(x } +: r)", "ValDef(x)", "Apply(+: r)", "Select<+: r>")
+    check("{ x => g(x) } andThen h",
+      "Apply(x => g(x) } andThen h)", "Select(x => g(x) } andThen)",
+      "Function(x => g(x))", "ValDef(x)", "Apply(g(x))")
+    check("{ x } op",
+      "Select(x } op)")
+  }
+
+  @Test
+  def rangePosOfInfixOperationOnOtherOperand(): Unit = {
+    def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
+    check("(x) + y",
+      "Apply((x) + y)", "Select((x) +)")
+    check("x + { y }",
+      "Apply(x + { y })", "Select(x +)")
+    check("x +: { r }",
+      "Block(x +: { r })", "ValDef(x)", "Apply(+: { r)", "Select<+: { r>")
+    check("{ x; y } + z",
+      "Apply({ x; y } + z)", "Select({ x; y } +)", "Block({ x; y })")
+    check("(x) op",
+      "Select((x) op)")
+  }
+
+  @Test
+  def rangePosOfExpressionAfterBlock(): Unit = {
+    def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
+    check("{ x } match { case _ => 1 }",
+      "Match(x } match { case _ => 1 })")
+    check("{ x }: T",
+      "Typed(x }: T)")
+    check("{ x }: @a",
+      "Annotated(x }: @a)", "Apply(a)", "Select(a)")
+    check("{ x } = e",
+      "Assign(x } = e)")
+    check("f({ xs }: _*)",
+      "Apply(f({ xs }: _*))", "Typed(xs }: _*)")
+    check("{ f }[T]",
+      "TypeApply(f }[T])")
+    check("{ f } _",
+      "Typed(f } _)", "Function at _")
+  }
+
+  @Test
+  def rangePosOfExpressionAfterParentheses(): Unit = {
+    def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
+    check("(x): T",
+      "Typed(x): T)")
+    check("(x): @a",
+      "Annotated(x): @a)", "Apply(a)", "Select(a)")
+    check("f((xs): _*)",
+      "Apply(f((xs): _*))", "Typed(xs): _*)")
+    check("(x) match { case _ => 1 }",
+      "Match((x) match { case _ => 1 })")
+    check("(f)[T]",
+      "TypeApply((f)[T])")
+    check("{ x }.y",
+      "Select({ x }.y)")
+  }
+
+  @Test
+  def rangePosOfScala3VarargOfBlock(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(
+      extraArgs = "-Ystop-after:parser -Yvalidate-pos:parser -Yrangepos -Xsource:3")
+    def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
+    check("f({ xs }*)",
+      "Apply(f({ xs }*))", "Typed(xs }*)")
+    check("f(xs*)",
+      "Apply(f(xs*))", "Typed(xs*)")
+  }
+
+  @Test
+  def pointOfOperationOnBlock(): Unit = {
+    def check(compiler: Compiler)(expr: String, expected: String*): Unit = {
+      val code = s"object O { def v = $expr }"
+      val points = operandTrees(compiler, expr).map {
+        case (kind, pos) => s"$kind at ${operandWordAt(code, pos.point)}"
+      }
+      assertEquals(expr, expected.toList, points)
+    }
+    check(compiler)("{ x } + y",
+      "Apply at +", "Select at +")
+    check(compiler)("{ x } +: r",
+      "Block at +", "ValDef at x", "Apply at +", "Select at +")
+    check(compiler)("{ x } op",
+      "Select at op")
+    check(compiler)("{ x } match { case _ => 1 }",
+      "Match at match")
+    check(compiler)("{ x }: T",
+      "Typed at :")
+    check(compiler)("{ x }: @a",
+      "Annotated at a", "Apply at a", "Select at a")
+    check(compiler)("{ x } = e",
+      "Assign at =")
+    check(compiler)("f({ xs }: _*)",
+      "Apply at (", "Typed at :")
+    check(compiler)("{ f }[T]",
+      "TypeApply at [")
+    check(compiler)("{ f } _",
+      "Typed at _", "Function at _")
+    check(BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos -Xsource:3"))(
+      "f({ xs }*)",
+      "Apply at (", "Typed at xs")
+  }
+
+  @Test
+  def offsetPosOfOperationOnBlock(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
+    def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
+    check("{ x } op",
+      "Select(x } op)")
+    check("{ x } + y",
+      "Apply(x } + y)", "Select(x } +)")
+    check("{ a + b } * c",
+      "Apply(a + b } * c)", "Select(a + b } *)", "Apply(a + b)", "Select(a +)")
+    check("{ x }: T",
+      "Typed at :")
+    check("{ x } match { case _ => 1 }",
+      "Match at match")
+    check("{ f }[T]",
+      "TypeApply at [")
+  }
+
+  private def operationCode(expr: String): String =
+    s"""|import scala.language.postfixOps
+        |class C {
+        |  var x = 1; val y = 2; val r = List(3); val xs = List(4); val e = 5
+        |  def f(is: Int*) = is.sum; def g(i: Int) = i
+        |  def p[T](t: T) = t; val h: Int => Int = i => i
+        |  class a extends scala.annotation.StaticAnnotation
+        |  def v: Any = $expr
+        |}
+        |""".stripMargin
+
+  @Test
+  def validatePosOfOperationOnBlock(): Unit = {
+    def validator(args: String): String => Option[String] = {
+      val compiler = BytecodeTesting.newCompiler(
+        extraArgs = s"-Ystop-after:typer -Yvalidate-pos:parser,typer $args")
+      import compiler.global._
+      expr =>
+        try {
+          val run = compiler.newRun()
+          run.compileSources(newSourceFile(operationCode(expr)) :: Nil)
+          assertFalse(expr, reporter.hasErrors)
+          None
+        } catch {
+          case e: ValidateException => Some(e.getMessage.takeWhile(_ != '#').trim)
+        }
+    }
+    val exprs = List(
+      "{ x } + y",
+      "{ x } + y + y",
+      "y + { x } * y",
+      "{ x } +: r",
+      "{ (x: Int) => g(x) } andThen h",
+      "{ x } toString",
+      "{ x } match { case _ => 1 }",
+      "{ x }: Int",
+      "{ x }: @a",
+      "{ x } = e",
+      "f({ xs }: _*)",
+      "{ p }[Int](1)",
+      "{ g } _",
+      "(x): Int",
+      "(x): @a",
+      "f((xs): _*)",
+    )
+    val validate = validator("")
+    for (expr <- exprs)
+      assertEquals(expr, None, validate(expr))
+    assertEquals(None, validator("-Xsource:3")("f({ xs }*)"))
+  }
+
+  @Test
+  def treeAtBlockOfOperation(): Unit = {
+    import compiler.global._
+    def check(expr: String, expected: String): Unit = {
+      val code = s"object O { def v = $expr }"
+      val run = compiler.newRun()
+      val src = newSourceFile(code)
+      run.compileSources(src :: Nil)
+      val start = code.indexOf("{", code.indexOf(expr))
+      val tree = new Locator(rangePos(src, start, start, start + 1)).locateIn(run.units.next().body)
+      assertEquals(expr, expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("{ x } + y",
+      "DefDef(def v = { x } + y)")
+    check("{ x } +: r",
+      "DefDef(def v = { x } +: r)")
+    check("{ x } match { case _ => 1 }",
+      "DefDef(def v = { x } match { case _ => 1 })")
+    check("{ x }: T",
+      "DefDef(def v = { x }: T)")
+    check("{ f } _",
+      "DefDef(def v = { f } _)")
+    check("{ x; y } + z",
+      "Block({ x; y })")
+  }
 }
