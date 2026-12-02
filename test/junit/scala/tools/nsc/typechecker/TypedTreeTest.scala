@@ -577,24 +577,24 @@ class TypedTreeTest extends BytecodeTesting {
     val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
     def check(expr: String, expected: String*): Unit = checkDynamic(compiler)(expr, expected: _*)
     check("d.sel",
-      "Apply(d.sel)", "TypeApply(d)", "TypeTree at d", "Select(d)")
+      "Apply(d.sel)", "TypeApply<d.sel>", "TypeTree at sel", "Select<d.sel>")
     check("d.app(1)",
-      "Apply(d.app(1))", "Apply(d.app)", "TypeApply(d)", "TypeTree at d", "Select(d)")
+      "Apply(d.app(1))", "Apply(d.app)", "TypeApply<d.app>", "TypeTree at app", "Select<d.app>")
     check("d.app[Int](1)",
       "Apply(d.app[Int](1))", "Apply(d.app[Int)", "TypeApply(d.app[Int)", "TypeTree(Int)",
-      "Select(d)")
+      "Select<d.app>")
     check("d.nam(x = 1)",
-      "Apply(d.nam(x = 1))", "Apply(d.nam)", "Select(d)")
+      "Apply(d.nam(x = 1))", "Apply(d.nam)", "Select<d.nam>")
     check("d.upd = 1",
-      "Apply(d.upd = 1)", "Apply(d.upd)", "Select(d)")
+      "Apply(d.upd = 1)", "Apply(d.upd)", "Select<d.upd>")
     check("d app 1",
-      "Apply(d app 1)", "Apply(d app)", "TypeApply(d)", "TypeTree at d", "Select(d)")
+      "Apply(d app 1)", "Apply(d app)", "TypeApply<d app>", "TypeTree at app", "Select<d app>")
     check("d(1)",
       "Apply(d(1))", "Apply(d)", "TypeApply<d>", "TypeTree at d", "Select<d>")
     check("d.sel.app(1)",
       "Apply(d.sel.app(1))", "Apply(d.sel.app)",
-      "TypeApply(d.sel)", "TypeTree at d", "Select(d.sel)",
-      "Apply(d.sel)", "TypeApply(d)", "TypeTree at d", "Select(d)")
+      "TypeApply<d.sel.app>", "TypeTree at app", "Select<d.sel.app>",
+      "Apply(d.sel)", "TypeApply<d.sel>", "TypeTree at sel", "Select<d.sel>")
   }
 
   @Test
@@ -607,13 +607,13 @@ class TypedTreeTest extends BytecodeTesting {
           .map(t => s"${t.productPrefix} at ${wordAt(code, t.pos.point)}"))
     }
     check("d.sel",
-      "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+      "Apply at sel", "TypeApply at sel", "TypeTree at sel", "Select at sel")
     check("d.app(1)",
-      "Apply at (", "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+      "Apply at (", "Apply at app", "TypeApply at app", "TypeTree at app", "Select at app")
     check("d.upd = 1",
-      "Apply at d", "Apply at d", "Select at d")
+      "Apply at upd", "Apply at upd", "Select at upd")
     check("d app 1",
-      "Apply at app", "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+      "Apply at app", "Apply at app", "TypeApply at app", "TypeTree at app", "Select at app")
     check("d(1)",
       "Apply at (", "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
   }
@@ -623,11 +623,11 @@ class TypedTreeTest extends BytecodeTesting {
     val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos:false")
     def check(expr: String, expected: String*): Unit = checkDynamic(compiler)(expr, expected: _*)
     check("d.sel",
-      "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+      "Apply at sel", "TypeApply at sel", "TypeTree at sel", "Select at sel")
     check("d.app(1)",
-      "Apply at (", "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+      "Apply at (", "Apply at app", "TypeApply at app", "TypeTree at app", "Select at app")
     check("d.upd = 1",
-      "Apply(d.upd = )", "Apply at d", "Select at d")
+      "Apply(upd = )", "Apply at upd", "Select at upd")
   }
 
   @Test

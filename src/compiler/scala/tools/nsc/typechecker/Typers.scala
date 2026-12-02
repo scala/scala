@@ -4685,8 +4685,10 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
           case _                              => t.children.flatMap(findSelection).headOption
         }
         findSelection(cxTree).map { case (opName, treeInfo.Applied(_, targs, _)) =>
-          val fun = atPos(wrappingPos(qual :: targs)) {
-            gen.mkTypeApply(Select(qual, opName) setPos qual.pos, targs)
+          // point at the name, as an ordinary call does
+          val selectionPos = if (treeSelection.pos.isDefined) treeSelection.pos else qual.pos
+          val fun = atPos(wrappingPos(selectionPos, qual :: targs)) {
+            gen.mkTypeApply(Select(qual, opName) setPos selectionPos.makeTransparent, targs)
           }
           if (opName == nme.updateDynamic) suppressMacroExpansion(fun) // scala/bug#7617
           val nameStringLit = {
@@ -4696,7 +4698,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
             }
           }
           markDynamicRewrite {
-            atPos(wrappingPos(qual :: fun :: nameStringLit :: Nil)) {
+            atPos(wrappingPos(selectionPos, qual :: fun :: nameStringLit :: Nil)) {
               Apply(fun, List(nameStringLit))
             }
           }
