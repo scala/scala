@@ -420,22 +420,22 @@ class TypedTreeTest extends BytecodeTesting {
     val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
     def check(expr: String, expected: String*): Unit = checkEta(compiler)(expr, expected: _*)
     check("g(c()) _",
-      "ValDef at (")
+      "ValDef(c())")
     check("h(c()) _",
-      "ValDef at (",
-      "Function at (")
+      "ValDef(c())",
+      "Function(c())")
     check("f().m _",
-      "ValDef at (")
+      "ValDef(f())")
     check("k(a())(c()) _",
-      "ValDef at (",
-      "ValDef at (")
+      "ValDef(a())",
+      "ValDef(c())")
     check("n(y = a(), x = c()) _",
       "ValDef(a())",
       "ValDef(c())")
     check("g(c()): (Int => Int)",
-      "ValDef at (")
+      "ValDef(c())")
     check("O(c()) _",
-      "ValDef at (")
+      "ValDef(c())")
   }
 
   @Test
@@ -464,19 +464,19 @@ class TypedTreeTest extends BytecodeTesting {
       assertEquals(expr, expected, result)
     }
     check("g(c()) _",
-      Some("Synthetic tree"))
+      None)
     check("h(c()) _",
-      Some("Synthetic tree"))
+      None)
     check("f().m _",
-      Some("Synthetic tree"))
+      None)
     check("k(a())(c()) _",
-      Some("Synthetic tree"))
+      None)
     check("n(y = a(), x = c()) _",
       None)
     check("g(c()): (Int => Int)",
-      Some("Synthetic tree"))
+      None)
     check("O(c()) _",
-      Some("Synthetic tree"))
+      None)
   }
 
   @Test
@@ -495,13 +495,13 @@ class TypedTreeTest extends BytecodeTesting {
     check("g(c()) _", "g",
       "Select(g)")
     check("g(c()) _", "c",
-      "Block(g(c()))")
+      "Select(c)")
     check("g(c()) _", "()",
-      "Block(g(c()))")
+      "Apply(c())")
     check("h(c()) _", "c",
-      "Block(h(c()))")
+      "Select(c)")
     check("h(c()) _", "()",
-      "Block(h(c()))")
+      "Apply(c())")
   }
 
   @Test
