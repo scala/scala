@@ -1777,18 +1777,18 @@ class ParserTest extends BytecodeTesting {
   def rangePosOfInfixOperationOnBlock(): Unit = {
     def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
     check("{ x } + y",
-      "Apply(x } + y)", "Select(x } +)")
+      "Apply({ x } + y)", "Select({ x } +)")
     check("{ x } + y + z",
-      "Apply(x } + y + z)", "Select(x } + y +)", "Apply(x } + y)", "Select(x } +)")
+      "Apply({ x } + y + z)", "Select({ x } + y +)", "Apply({ x } + y)", "Select({ x } +)")
     check("a + { b } * c",
-      "Apply(a + { b } * c)", "Select(a +)", "Apply(b } * c)", "Select(b } *)")
+      "Apply(a + { b } * c)", "Select(a +)", "Apply({ b } * c)", "Select({ b } *)")
     check("{ x } +: r",
-      "Block(x } +: r)", "ValDef(x)", "Apply(+: r)", "Select<+: r>")
+      "Block({ x } +: r)", "ValDef(x)", "Apply(+: r)", "Select<+: r>")
     check("{ x => g(x) } andThen h",
-      "Apply(x => g(x) } andThen h)", "Select(x => g(x) } andThen)",
+      "Apply({ x => g(x) } andThen h)", "Select({ x => g(x) } andThen)",
       "Function(x => g(x))", "ValDef(x)", "Apply(g(x))")
     check("{ x } op",
-      "Select(x } op)")
+      "Select({ x } op)")
   }
 
   @Test
@@ -1810,30 +1810,30 @@ class ParserTest extends BytecodeTesting {
   def rangePosOfExpressionAfterBlock(): Unit = {
     def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
     check("{ x } match { case _ => 1 }",
-      "Match(x } match { case _ => 1 })")
+      "Match({ x } match { case _ => 1 })")
     check("{ x }: T",
-      "Typed(x }: T)")
+      "Typed({ x }: T)")
     check("{ x }: @a",
-      "Annotated(x }: @a)", "Apply(a)", "Select(a)")
+      "Annotated({ x }: @a)", "Apply(a)", "Select(a)")
     check("{ x } = e",
-      "Assign(x } = e)")
+      "Assign({ x } = e)")
     check("f({ xs }: _*)",
-      "Apply(f({ xs }: _*))", "Typed(xs }: _*)")
+      "Apply(f({ xs }: _*))", "Typed({ xs }: _*)")
     check("{ f }[T]",
-      "TypeApply(f }[T])")
+      "TypeApply({ f }[T])")
     check("{ f } _",
-      "Typed(f } _)", "Function at _")
+      "Typed({ f } _)", "Function at _")
   }
 
   @Test
   def rangePosOfExpressionAfterParentheses(): Unit = {
     def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
     check("(x): T",
-      "Typed(x): T)")
+      "Typed((x): T)")
     check("(x): @a",
-      "Annotated(x): @a)", "Apply(a)", "Select(a)")
+      "Annotated((x): @a)", "Apply(a)", "Select(a)")
     check("f((xs): _*)",
-      "Apply(f((xs): _*))", "Typed(xs): _*)")
+      "Apply(f((xs): _*))", "Typed((xs): _*)")
     check("(x) match { case _ => 1 }",
       "Match((x) match { case _ => 1 })")
     check("(f)[T]",
@@ -1848,7 +1848,7 @@ class ParserTest extends BytecodeTesting {
       extraArgs = "-Ystop-after:parser -Yvalidate-pos:parser -Yrangepos -Xsource:3")
     def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
     check("f({ xs }*)",
-      "Apply(f({ xs }*))", "Typed(xs }*)")
+      "Apply(f({ xs }*))", "Typed({ xs }*)")
     check("f(xs*)",
       "Apply(f(xs*))", "Typed(xs*)")
   }
@@ -1892,7 +1892,7 @@ class ParserTest extends BytecodeTesting {
     val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
     def check(expr: String, expected: String*): Unit = checkOperands(compiler)(expr, expected: _*)
     check("{ x } op",
-      "Select(x } op)")
+      "Select({ x } op)")
     check("{ x } + y",
       "Apply(x } + y)", "Select(x } +)")
     check("{ a + b } * c",
@@ -1970,15 +1970,15 @@ class ParserTest extends BytecodeTesting {
         s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
     }
     check("{ x } + y",
-      "DefDef(def v = { x } + y)")
+      "Select({ x } +)")
     check("{ x } +: r",
-      "DefDef(def v = { x } +: r)")
+      "Block({ x } +: r)")
     check("{ x } match { case _ => 1 }",
-      "DefDef(def v = { x } match { case _ => 1 })")
+      "Match({ x } match { case _ => 1 })")
     check("{ x }: T",
-      "DefDef(def v = { x }: T)")
+      "Typed({ x }: T)")
     check("{ f } _",
-      "DefDef(def v = { f } _)")
+      "Typed({ f } _)")
     check("{ x; y } + z",
       "Block({ x; y })")
   }
