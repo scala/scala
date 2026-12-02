@@ -1679,21 +1679,21 @@ class ParserTest extends BytecodeTesting {
     def check(code: String, expected: String*): Unit =
       assertEquals(code, expected.toList, rangesOfCasePatterns(compiler, code))
     check("object O { f { case 1 | <a/> => } }",
-      "Alternative(1 | <a/> )", "Literal(1)", "Apply(<a/>)")
+      "Alternative(1 | <a/>)", "Literal(1)", "Apply(<a/>)")
     check("object O { f { case 1 :: <a/> => } }",
-      "Apply(1 :: <a/> )", "Literal(1)", "Apply(<a/>)")
+      "Apply(1 :: <a/>)", "Literal(1)", "Apply(<a/>)")
     check("object O { f { case y @ <a/> => } }",
       "Bind(y @ <a/>)", "Apply(<a/>)")
     check("object O { f { case 1 | <a/>=> } }",
       "Alternative(1 | <a/>)", "Literal(1)", "Apply(<a/>)")
     check("object O { f { case <a>{ 1 | <b/> }</a> => } }",
-      "Apply(<a>{ 1 | <b/> }</a>)", "Alternative(1 | <b/> )", "Literal(1)", "Apply(<b/>)")
+      "Apply(<a>{ 1 | <b/> }</a>)", "Alternative(1 | <b/>)", "Literal(1)", "Apply(<b/>)")
     check("object O { val <a/> = e }",
       "Apply(<a/>)")
     check("object O { val 1 :: <a/> = e }",
-      "Apply(1 :: <a/> )", "Literal(1)", "Apply(<a/>)")
+      "Apply(1 :: <a/>)", "Literal(1)", "Apply(<a/>)")
     check("object O { for (1 :: <a/> <- xs) yield 1 }",
-      "Apply(1 :: <a/> )", "Literal(1)", "Apply(<a/>)")
+      "Apply(1 :: <a/>)", "Literal(1)", "Apply(<a/>)")
   }
 
   @Test
@@ -1702,11 +1702,11 @@ class ParserTest extends BytecodeTesting {
     def check(code: String, expected: String*): Unit =
       assertEquals(code, expected.toList, rangesOfCasePatterns(compiler, code))
     check("object O { f { case 1 | <a/> /* c */ => } }",
-      "Alternative(1 | <a/> )", "Literal(1)", "Apply(<a/>)")
+      "Alternative(1 | <a/>)", "Literal(1)", "Apply(<a/>)")
     check("object O { f { case 1 | <a/>\n  => } }",
-      "Alternative(1 | <a/>\n  )", "Literal(1)", "Apply(<a/>)")
+      "Alternative(1 | <a/>)", "Literal(1)", "Apply(<a/>)")
     check("object O { f { case 1 | <a/>\r\n  => } }",
-      "Alternative(1 | <a/>\r\n  )", "Literal(1)", "Apply(<a/>)")
+      "Alternative(1 | <a/>)", "Literal(1)", "Apply(<a/>)")
   }
 
   @Test
@@ -1733,6 +1733,6 @@ class ParserTest extends BytecodeTesting {
     val code = "object O { f { case 1 | <a/> => } }"
     check(code, "1", "Literal")
     check(code, "<a/>", "Apply")
-    check(code, "<a/> ", "Alternative")
+    check(code, "<a/> ", "CaseDef")
   }
 }
