@@ -517,4 +517,187 @@ class TypedTreeTest extends BytecodeTesting {
       check("h(c()) _", "c()", "c()")
       check("k(a())(c()) _", "a()", "c()")
     }
+
+  private def dynamicCode(expr: String): String =
+    s"""|import scala.language.dynamics
+        |class D extends Dynamic {
+        |  def selectDynamic[T](name: String): D = this
+        |  def applyDynamic[T](name: String)(arg: T): D = this
+        |  def applyDynamicNamed(name: String)(arg: (String, Int)): D = this
+        |  def updateDynamic(name: String)(value: Int): Unit = ()
+        |}
+        |class C {
+        |  def v(d: D): Any = $expr
+        |}
+        |""".stripMargin
+
+  private def compileDynamic(compiler: Compiler, code: String): compiler.global.Tree = {
+    val run = compiler.newRun()
+    run.compileSources(compiler.global.newSourceFile(code) :: Nil)
+    assertFalse(code, compiler.global.reporter.hasErrors)
+    run.units.next().body
+  }
+
+  /** The trees of each dynamic call in `tree`, and the type arguments of its type application. */
+  private def dynamicTrees(compiler: Compiler)(
+      tree: compiler.global.Tree): List[compiler.global.Tree] = {
+    import compiler.global._
+    def isDynamic(t: Tree) = treeInfo.dissectCore(t) match {
+      case sel: Select => treeInfo.isApplyDynamicName(sel.name)
+      case _           => false
+    }
+    tree.collect {
+      case t: TypeApply if isDynamic(t)                => t :: t.args
+      case t @ (_: Apply | _: Select) if isDynamic(t) => t :: Nil
+    }.flatten
+  }
+
+  private def wordAt(code: String, offset: Int): String = {
+    val word = code.drop(offset).takeWhile(Character.isJavaIdentifierPart)
+    if (word.isEmpty) code.substring(offset, offset + 1) else word
+  }
+
+  /** The kind of a tree and its range, in angle brackets if transparent,
+   *  or the word at its offset.
+   */
+  private def describe(code: String, kind: String, pos: Position): String =
+    if (pos.isOpaqueRange) s"$kind(${code.substring(pos.start, pos.end)})"
+    else if (pos.isRange) s"$kind<${code.substring(pos.start, pos.end)}>"
+    else s"$kind at ${wordAt(code, pos.point)}"
+
+  private def checkDynamic(compiler: Compiler)(expr: String, expected: String*): Unit = {
+    val code = dynamicCode(expr)
+    assertEquals(expr, expected.toList,
+      dynamicTrees(compiler)(compileDynamic(compiler, code))
+        .map(t => describe(code, t.productPrefix, t.pos)))
+  }
+
+  @Test
+  def rangePosOfDynamicCall(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
+    def check(expr: String, expected: String*): Unit = checkDynamic(compiler)(expr, expected: _*)
+    check("d.sel",
+      "Apply(d.sel)", "TypeApply(d)", "TypeTree at d", "Select(d)")
+    check("d.app(1)",
+      "Apply(d.app(1))", "Apply(d.app)", "TypeApply(d)", "TypeTree at d", "Select(d)")
+    check("d.app[Int](1)",
+      "Apply(d.app[Int](1))", "Apply(d.app[Int)", "TypeApply(d.app[Int)", "TypeTree(Int)",
+      "Select(d)")
+    check("d.nam(x = 1)",
+      "Apply(d.nam(x = 1))", "Apply(d.nam)", "Select(d)")
+    check("d.upd = 1",
+      "Apply(d.upd = 1)", "Apply(d.upd)", "Select(d)")
+    check("d app 1",
+      "Apply(d app 1)", "Apply(d app)", "TypeApply(d)", "TypeTree at d", "Select(d)")
+    check("d(1)",
+      "Apply(d(1))", "Apply(d)", "TypeApply<d>", "TypeTree at d", "Select<d>")
+    check("d.sel.app(1)",
+      "Apply(d.sel.app(1))", "Apply(d.sel.app)",
+      "TypeApply(d.sel)", "TypeTree at d", "Select(d.sel)",
+      "Apply(d.sel)", "TypeApply(d)", "TypeTree at d", "Select(d)")
+  }
+
+  @Test
+  def pointOfDynamicCall(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
+    def check(expr: String, expected: String*): Unit = {
+      val code = dynamicCode(expr)
+      assertEquals(expr, expected.toList,
+        dynamicTrees(compiler)(compileDynamic(compiler, code))
+          .map(t => s"${t.productPrefix} at ${wordAt(code, t.pos.point)}"))
+    }
+    check("d.sel",
+      "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+    check("d.app(1)",
+      "Apply at (", "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+    check("d.upd = 1",
+      "Apply at d", "Apply at d", "Select at d")
+    check("d app 1",
+      "Apply at app", "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+    check("d(1)",
+      "Apply at (", "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+  }
+
+  @Test
+  def offsetPosOfDynamicCall(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos:false")
+    def check(expr: String, expected: String*): Unit = checkDynamic(compiler)(expr, expected: _*)
+    check("d.sel",
+      "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+    check("d.app(1)",
+      "Apply at (", "Apply at d", "TypeApply at d", "TypeTree at d", "Select at d")
+    check("d.upd = 1",
+      "Apply(d.upd = )", "Apply at d", "Select at d")
+  }
+
+  @Test
+  def validatePosOfDynamicCall(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yvalidate-pos:typer")
+    import compiler.global._
+    def validate(expr: String): Option[String] =
+      try {
+        compileDynamic(compiler, dynamicCode(expr))
+        None
+      } catch {
+        case e: ValidateException => Some(e.getMessage.takeWhile(_ != '#').trim)
+      }
+    val exprs = List(
+      "d.sel",
+      "d.app(1)",
+      "d.app[Int](1)",
+      "d.nam(x = 1)",
+      "d.upd = 1",
+      "d app 1",
+      "d(1)",
+      "d.sel.app(1)",
+    )
+    for (expr <- exprs)
+      assertEquals(expr, None, validate(expr))
+  }
+
+  @Test
+  def treeAtDynamicCall(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
+    import compiler.global._
+    def check(expr: String, text: String, expected: String): Unit = {
+      val code = dynamicCode(expr)
+      val body = compileDynamic(compiler, code)
+      val start = code.indexOf(text, code.indexOf(expr))
+      val tree =
+        new Locator(Position.range(body.pos.source, start, start, start + 1)).locateIn(body)
+      assertEquals(text, expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("d.sel", "d",
+      "Ident(d)")
+    check("d.sel", "sel",
+      "Apply(d.sel)")
+    check("d.app[Int](1)", "app",
+      "TypeApply(d.app[Int)")
+    check("d.app[Int](1)", "[",
+      "TypeApply(d.app[Int)")
+    check("d.upd = 1", "upd",
+      "Apply(d.upd)")
+    check("d.upd = 1", "=",
+      "Apply(d.upd = 1)")
+  }
+
+  @Test
+  def lineNumbersOfDynamicCall(): Unit = {
+    import scala.tools.testkit.ASMConverters.LineNumber
+    val compiler = newCompiler()
+    def check(expr: String, expected: Int*): Unit = {
+      val method = getMethod(findClass(compiler.compileClasses(dynamicCode(expr)), "C"), "v")
+      assertEquals(expr, expected.toList,
+        method.instructions.collect { case LineNumber(line, _) => line })
+    }
+    check("d.sel",
+      9)
+    check("d\n    .sel",
+      9, 10)
+    check("d\n    .app(\"a\")",
+      9, 10)
+    check("d.app(\n    d.sel)",
+      9, 10)
+  }
 }
