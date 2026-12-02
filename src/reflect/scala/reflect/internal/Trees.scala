@@ -1699,6 +1699,16 @@ trait Trees extends api.Trees {
     }
   }
 
+  /** A `ChangeOwnerTraverser` that also moves each definition that no definition of the tree encloses, whatever
+   *  its owner. A failed attempt of typer can leave such a definition under an owner of its own.
+   */
+  class ChangeOutermostOwnerTraverser(from: Symbol, to: Symbol) extends ChangeOwnerTraverser(from, to) {
+    currentOwner = oldowner
+
+    override def change(sym: Symbol): Unit =
+      if (sym != NoSymbol && (currentOwner == oldowner || sym.owner == oldowner)) move(sym)
+  }
+
   class LocalOwnersTraverser extends InternalTraverser {
     val result: mutable.Set[Symbol] = mutable.Set.empty[Symbol]
 

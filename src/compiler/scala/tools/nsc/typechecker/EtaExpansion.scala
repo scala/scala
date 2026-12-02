@@ -67,12 +67,12 @@ trait EtaExpansion { self: AbstractAnalyzer =>
           defs += atPos(tree.pos) {
             val rhs = if (byName) {
               val funSym = valSym.newAnonymousFunctionValue(tree.pos.focus)
-              val tree1 = tree.changeOwner(owner -> funSym)
+              val tree1 = new ChangeOutermostOwnerTraverser(owner, funSym).apply(tree)
               val funType = definitions.functionType(Nil, tree1.tpe)
               funSym.setInfo(funType)
               Function(List(), tree1).setSymbol(funSym).setType(funType)
             } else {
-              tree.changeOwner(owner -> valSym)
+              new ChangeOutermostOwnerTraverser(owner, valSym).apply(tree)
             }
             valSym.setInfo(rhs.tpe)
             ValDef(valSym, rhs)

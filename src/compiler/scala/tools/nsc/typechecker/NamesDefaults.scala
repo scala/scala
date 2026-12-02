@@ -193,7 +193,7 @@ trait NamesDefaults { self: AbstractAnalyzer =>
                   .setPos(qual.pos.makeTransparent)
         blockTyper.context.scope enter sym
         val vd = atPos(sym.pos)(ValDef(sym, qual) setType NoType)
-        qual.changeOwner(blockTyper.context.owner, sym) // scala/bug#5720, scala/bug#5727
+        new ChangeOutermostOwnerTraverser(blockTyper.context.owner, sym).apply(qual) // scala/bug#5720, scala/bug#5727
 
         val newQual = atPos(qual.pos.focus)(blockTyper.typedQualifier(Ident(sym.name)))
         val baseFunTransformed = atPos(baseFun.pos.makeTransparent) {
@@ -327,10 +327,10 @@ trait NamesDefaults { self: AbstractAnalyzer =>
           val body =
             if (byName) {
               val res = blockTyper.typed(Function(List(), arg))
-              new ChangeOwnerTraverser(context.owner, res.symbol) traverse arg // fixes #2290
+              new ChangeOutermostOwnerTraverser(context.owner, res.symbol) traverse arg // fixes #2290
               res
             } else {
-              new ChangeOwnerTraverser(context.owner, sym) traverse arg // fixes #4502
+              new ChangeOutermostOwnerTraverser(context.owner, sym) traverse arg // fixes #4502
               arg match {
                 case _ if !repeated        => arg
                 case WildcardStarArg(expr) => expr

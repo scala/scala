@@ -5072,7 +5072,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
           val pos = methodValue.pos
           // must create it here to change owner (normally done by typed's typedFunction)
           val funSym = context.owner.newAnonymousFunctionValue(pos)
-          new ChangeOwnerTraverser(context.owner, funSym) traverse methodValue
+          new ChangeOutermostOwnerTraverser(context.owner, funSym) traverse methodValue
 
           val result = typed(Function(Nil, methodValue) setSymbol funSym setPos pos, mode, pt)
 
@@ -5580,7 +5580,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
               vsym.setInfo(uncheckedBounds(qual.tpe))
               val vdef = atPos(vsym.pos)(ValDef(vsym, focusInPlace(qual)) setType NoType)
               context.pendingStabilizers ::= vdef
-              qual.changeOwner(context.owner -> vsym)
+              new ChangeOutermostOwnerTraverser(context.owner, vsym).apply(qual)
               val newQual = Ident(vsym) setType singleType(NoPrefix, vsym) setPos qual.pos.focus
               return typedSelect(tree, newQual, name).modifyType(_.map {
                 // very specific fix for scala/bug#12987 (details in the ticket)

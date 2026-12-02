@@ -55,7 +55,7 @@ class TyperRetryTest extends RunTesting {
   @Test
   def etaExpansionWithBlock(): Unit = {
     def load() = run("""List(new A).map(a => a.ov(g({ print(""); val t = 1; t }) _)).head""")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
@@ -67,31 +67,31 @@ class TyperRetryTest extends RunTesting {
   @Test
   def etaExpansionWithBlockByName(): Unit = {
     def load() = run("""(new A).ov(byName({ print(""); val t = 1; t }) _)""")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def etaExpansionWithBlockExpectedFunction(): Unit = {
     def load() = run("""List(new E).map(e => e.ov(g({ print(""); val t = 1; t }) _)).head""")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
   def etaExpansionWithMatch(): Unit = {
     def load() = run("List(new A).map(a => a.ov(g(o match { case s @ Some(v) => v; case _ => 0 }) _)).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(3, load())
   }
 
   @Test
   def etaExpansionWithMatchByName(): Unit = {
     def load() = run("(new A).ov(byName(o match { case s @ Some(v) => v; case _ => 0 }) _)")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(3, load())
   }
 
   @Test
   def etaExpansionWithWhile(): Unit = {
     def load() = run("List(new A).map(a => a.ov(g({ var i = 0; while (i < 1) i += 1; i }) _)).head")
-    assertEquals("key not found: variable i", load())
+    assertEquals(3, load())
   }
 
   @Test
@@ -103,13 +103,13 @@ class TyperRetryTest extends RunTesting {
   @Test
   def etaExpansionWithObject(): Unit = {
     def load() = run("""List(new A).map(a => a.ov(g({ print(""); object k { def v = 1 }; k.v }) _)).head""")
-    assertEquals("key not found: lazy value k$module", load())
+    assertEquals(3, load())
   }
 
   @Test
   def etaExpansionWithMatchAsQualifier(): Unit = {
     def load() = run("List(new A).map(a => a.ov((Option(C) match { case Some(c) => c; case _ => C }).m(1) _)).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(3, load())
   }
 
   @Test
@@ -124,7 +124,7 @@ class TyperRetryTest extends RunTesting {
   @Test
   def namedArgumentWithVal(): Unit = {
     def load() = run("List(new A).map(a => a.ov(h(y = { val t = 1; t }, x = 1))).head")
-    assertEquals("key not found: value t", load())
+    assertEquals(4, load())
   }
 
   @Test
@@ -136,7 +136,7 @@ class TyperRetryTest extends RunTesting {
   @Test
   def namedArgumentWithMatch(): Unit = {
     def load() = run("List(new A).map(a => a.ov(h(y = o match { case Some(v) => v; case _ => 0 }, x = 1))).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(4, load())
   }
 
   @Test
@@ -148,19 +148,19 @@ class TyperRetryTest extends RunTesting {
   @Test
   def namedArgumentWithValByName(): Unit = {
     def load() = run("(new A).ov(hb(y = { val t = 1; t }, x = 1))")
-    assertEquals("key not found: value t", load())
+    assertEquals(4, load())
   }
 
   @Test
   def namedArgumentsWithMatchAsQualifier(): Unit = {
     def load() = run("List(new A).map(a => a.ov((Option(new D) match { case Some(d) => d; case _ => new D }).h(y = 1, x = 2))).head")
-    assertEquals("Could not find proxy for val x2", load())
+    assertEquals(5, load())
   }
 
   @Test
   def defaultInLaterClause(): Unit = {
     def load() = run("List(new A).map(a => a.ov(hd2({ val t = 1; t })())).head")
-    assertEquals("key not found: value t", load())
+    assertEquals(3, load())
   }
 
   @Test
