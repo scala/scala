@@ -367,4 +367,154 @@ class TypedTreeTest extends BytecodeTesting {
     check("try {\n  x()\n} catch {\n  f\n}",
       3, 5)
   }
+
+  private def etaCode(expr: String): String =
+    s"""|class C {
+        |  def a(): Int = 1
+        |  def c(): Int = 2
+        |  def f(): C = this
+        |  def g(x: Int)(y: Int): Int = x
+        |  def h(x: => Int)(y: Int): Int = x
+        |  def k(x: Int)(y: Int)(z: Int): Int = x
+        |  def m(y: Int): Int = y
+        |  def n(x: Int, y: Int)(z: Int): Int = x
+        |  def v: Any = $expr
+        |}
+        |object O { def apply(x: Int)(y: Int): Int = x }
+        |""".stripMargin
+
+  private def compileEta(compiler: Compiler, code: String): compiler.global.Tree = {
+    val run = compiler.newRun()
+    run.compileSources(compiler.global.newSourceFile(code) :: Nil)
+    assertFalse(code, compiler.global.reporter.hasErrors)
+    run.units.next().body
+  }
+
+  private def etaTrees(compiler: Compiler)(
+      tree: compiler.global.Tree): List[compiler.global.Tree] = {
+    import compiler.global._
+    val trees = List.newBuilder[Tree]
+    tree.foreach {
+      case t: ValDef if t.pos.isDefined && !t.symbol.isParameter =>
+        trees += t
+        t.rhs match {
+          case f: Function => trees += f
+          case _           =>
+        }
+      case _ =>
+    }
+    trees.result()
+  }
+
+  private def checkEta(compiler: Compiler)(expr: String, expected: String*): Unit = {
+    val code = etaCode(expr)
+    assertEquals(expr, expected.toList, etaTrees(compiler)(compileEta(compiler, code)).map { tree =>
+      val pos = tree.pos
+      if (pos.isRange) s"${tree.productPrefix}(${code.substring(pos.start, pos.end)})"
+      else s"${tree.productPrefix} at ${code.charAt(pos.point)}"
+    })
+  }
+
+  @Test
+  def rangePosOfEtaExpansion(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
+    def check(expr: String, expected: String*): Unit = checkEta(compiler)(expr, expected: _*)
+    check("g(c()) _",
+      "ValDef at (")
+    check("h(c()) _",
+      "ValDef at (",
+      "Function at (")
+    check("f().m _",
+      "ValDef at (")
+    check("k(a())(c()) _",
+      "ValDef at (",
+      "ValDef at (")
+    check("n(y = a(), x = c()) _",
+      "ValDef(a())",
+      "ValDef(c())")
+    check("g(c()): (Int => Int)",
+      "ValDef at (")
+    check("O(c()) _",
+      "ValDef at (")
+  }
+
+  @Test
+  def offsetPosOfEtaExpansion(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos:false")
+    def check(expr: String, expected: String*): Unit = checkEta(compiler)(expr, expected: _*)
+    check("g(c()) _",
+      "ValDef at (")
+    check("h(c()) _",
+      "ValDef at (",
+      "Function at (")
+  }
+
+  @Test
+  def validatePosOfEtaExpansion(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yvalidate-pos:typer")
+    import compiler.global._
+    def check(expr: String, expected: Option[String]): Unit = {
+      val result =
+        try {
+          compileEta(compiler, etaCode(expr))
+          None
+        } catch {
+          case e: ValidateException => Some(e.getMessage.takeWhile(_ != '[').trim)
+        }
+      assertEquals(expr, expected, result)
+    }
+    check("g(c()) _",
+      Some("Synthetic tree"))
+    check("h(c()) _",
+      Some("Synthetic tree"))
+    check("f().m _",
+      Some("Synthetic tree"))
+    check("k(a())(c()) _",
+      Some("Synthetic tree"))
+    check("n(y = a(), x = c()) _",
+      None)
+    check("g(c()): (Int => Int)",
+      Some("Synthetic tree"))
+    check("O(c()) _",
+      Some("Synthetic tree"))
+  }
+
+  @Test
+  def treeAtEtaExpansion(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
+    import compiler.global._
+    def check(expr: String, text: String, expected: String): Unit = {
+      val code = etaCode(expr)
+      val body = compileEta(compiler, code)
+      val start = code.indexOf(text, code.indexOf(expr))
+      val tree =
+        new Locator(Position.range(body.pos.source, start, start, start + 1)).locateIn(body)
+      assertEquals(text, expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("g(c()) _", "g",
+      "Select(g)")
+    check("g(c()) _", "c",
+      "Block(g(c()))")
+    check("g(c()) _", "()",
+      "Block(g(c()))")
+    check("h(c()) _", "c",
+      "Block(h(c()))")
+    check("h(c()) _", "()",
+      "Block(h(c()))")
+  }
+
+  @Test
+  def pointOfEtaExpansion(): Unit =
+    for (args <- List("-Yrangepos", "-Yrangepos:false")) {
+      val compiler = newCompiler(extraArgs = s"-Ystop-after:typer $args")
+      def check(expr: String, expected: String*): Unit = {
+        val code = etaCode(expr)
+        val start = code.indexOf(expr)
+        assertEquals(args, expected.toList.map(arg => code.indexOf(arg, start) + arg.indexOf('(')),
+          etaTrees(compiler)(compileEta(compiler, code)).map(_.pos.point))
+      }
+      check("h(c()) _", "c()", "c()")
+      check("k(a())(c()) _", "a()", "c()")
+    }
 }
