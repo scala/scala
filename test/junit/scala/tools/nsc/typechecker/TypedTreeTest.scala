@@ -4,6 +4,7 @@ import org.junit.Assert.{assertEquals, assertFalse, assertNotEquals}
 import org.junit.Test
 
 import scala.reflect.internal.util.Position
+import scala.tools.nsc.reporters.StoreReporter
 import scala.tools.testkit.{BytecodeTesting, Compiler}
 import scala.tools.testkit.BytecodeTesting._
 
@@ -215,6 +216,338 @@ class TypedTreeTest extends BytecodeTesting {
     check("x.l ++= List(2)", "Apply(x.l ++= List(2))")
     check("k += 1", "Assign(k += 1)")
     check("f().v += 1", "Block(f().v += 1)")
+  }
+
+  private def indexedCode(stat: String): String =
+    s"""|class M { def apply(k: Int): Int = k; def update(k: Int, v: Int): Unit = () }
+        |class M2 { def apply(i: Int, j: Int): Int = i; def update(i: Int, j: Int, v: Int): Unit = () }
+        |class D { def apply(k: Int = 0): Int = k; def update(k: Int, v: Int): Unit = () }
+        |class N { def apply(k: Int)(implicit s: String): Int = k; def update(k: Int, v: Int): Unit = () }
+        |class T { def apply[A](k: Int): Int = k; def update(k: Int, v: Int): Unit = () }
+        |class B { def apply(k: Int): Int = k; def update(k: Int, v: => Int): Unit = () }
+        |class W { @deprecated("", "") def apply(k: Int): Int = k; @deprecated("", "") def update(k: Int, v: Int): Unit = () }
+        |class A { val b = new M }
+        |class C {
+        |  def apply(k: Int): Int = k
+        |  def update(k: Int, v: Int): Unit = ()
+        |  def f(): M = new M
+        |  def i(): Int = 0
+        |  implicit val s: String = ""
+        |  def v(m: M, m2: M2, d: D, n: N, t: T, b: B, w: W, a: A, arr: Array[Int]): Unit = { $stat; () }
+        |}
+        |""".stripMargin
+
+  private def compileIndexed(compiler: Compiler, code: String): compiler.global.Tree = {
+    val run = compiler.newRun()
+    run.compileSources(compiler.global.newSourceFile(code) :: Nil)
+    assertFalse(code, compiler.global.reporter.hasErrors)
+    run.units.next().body
+  }
+
+  /** The trees of the first `update` call in `tree`, without type trees. */
+  private def indexedTrees(compiler: Compiler)(
+      tree: compiler.global.Tree): List[compiler.global.Tree] = {
+    import compiler.global._
+    val update = tree.find {
+      case Apply(Select(_, nme.update), _) => true
+      case _                               => false
+    }
+    update.toList.flatMap(_.filter {
+      case _: TypeTree => false
+      case _           => true
+    })
+  }
+
+  private def wordAtPoint(code: String, point: Int): String = {
+    val word = code.drop(point).takeWhile(Character.isJavaIdentifierPart)
+    if (word.isEmpty) code.substring(point, point + 1) else word
+  }
+
+  /** The kind of a tree and its range, in angle brackets if transparent,
+   *  or the word at its point.
+   */
+  private def describeIndexed(code: String, kind: String, pos: Position): String =
+    if (pos.isOpaqueRange) s"$kind(${code.substring(pos.start, pos.end)})"
+    else if (pos.isRange) s"$kind<${code.substring(pos.start, pos.end)}>"
+    else s"$kind at ${wordAtPoint(code, pos.point)}"
+
+  private def checkIndexed(compiler: Compiler)(stat: String, expected: String*): Unit = {
+    val code = indexedCode(stat)
+    assertEquals(stat, expected.toList,
+      indexedTrees(compiler)(compileIndexed(compiler, code))
+        .map(t => describeIndexed(code, t.productPrefix, t.pos)))
+  }
+
+  @Test
+  def rangePosOfIndexedAssignment(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
+    def check(stat: String, expected: String*): Unit = checkIndexed(compiler)(stat, expected: _*)
+    check("m(0) += 1",
+      "Apply<m(0) += 1>", "Select<m>", "Ident at m", "Literal at 0",
+      "Apply<m(0) += 1>", "Select<m(0) +=>",
+      "Apply<m(0) += 1>", "Select<m>", "Ident<m>", "Literal at 0",
+      "Literal(1)")
+    check("m.apply(0) += 1",
+      "Apply(+= 1)", "Select at m", "Ident at m", "Literal at 0",
+      "Apply(+= 1)", "Select at +",
+      "Apply at +", "Select at m", "Ident at m", "Literal at 0",
+      "Literal(1)")
+    check("m2(0, 2) += 1",
+      "Apply<m2(0, 2) += 1>", "Select<m2>", "Ident at m2", "Literal at 0", "Literal at 2",
+      "Apply<m2(0, 2) += 1>", "Select<m2(0, 2) +=>",
+      "Apply<m2(0, 2) += 1>", "Select<m2>", "Ident<m2>", "Literal at 0", "Literal at 2",
+      "Literal(1)")
+    check("m(k = 0) += 1",
+      "Apply<m(k = 0) += 1>", "Select<m>", "Ident at m", "Literal at 0",
+      "Apply<m(k = 0) += 1>", "Select<m(k = 0) +=>",
+      "Apply<m(k = 0) += 1>", "Select<m>", "Ident<m>", "Literal at 0",
+      "Literal(1)")
+    check("d() += 1",
+      "Apply<d() += 1>", "Select<d>", "Ident at d", "Ident at d",
+      "Apply<d() += 1>", "Select<d() +=>",
+      "Apply<d() += 1>", "Select<d>", "Ident<d>", "Ident at d",
+      "Literal(1)")
+    check("n(0) += 1",
+      "Apply<n(0) += 1>", "Select<n>", "Ident at n", "Literal at 0",
+      "Apply<n(0) += 1>", "Select<n(0) +=>",
+      "Apply<n(0) += 1>", "Apply<n(0) += 1>", "Select<n>", "Ident<n>", "Literal at 0",
+      "Select at (", "This at (",
+      "Literal(1)")
+    check("t.apply[Int](0) += 1",
+      "Apply(+= 1)", "Select at t", "Ident at t", "Literal at 0",
+      "Apply(+= 1)", "Select at +",
+      "Apply at +", "TypeApply at t", "Select at t",
+      "Ident at t", "Literal at 0",
+      "Literal(1)")
+    check("a.b(0) += 1",
+      "Apply<a.b(0) += 1>", "Select<a.b>", "Select at b", "Ident at a", "Literal at 0",
+      "Apply<a.b(0) += 1>", "Select<a.b(0) +=>",
+      "Apply<a.b(0) += 1>", "Select<a.b>", "Select<a.b>", "Ident at a", "Literal at 0",
+      "Literal(1)")
+    check("this(0) += 1",
+      "Apply<this(0) += 1>", "Select<this>", "This at this", "Literal at 0",
+      "Apply<this(0) += 1>", "Select<this(0) +=>",
+      "Apply<this(0) += 1>", "Select<this>", "This<this>", "Literal at 0",
+      "Literal(1)")
+    check("f()(0) += 1",
+      "Apply<f()(0) += 1>", "Select<f()>", "Ident at (", "Literal at 0",
+      "Apply<f()(0) += 1>", "Select<f()(0) +=>",
+      "Apply<f()(0) += 1>", "Select<f()>", "Ident at (", "Literal at 0",
+      "Literal(1)")
+    check("m(i()) += 1",
+      "Apply<m(i()) += 1>", "Select<m>", "Ident at m", "Ident at (",
+      "Apply<m(i()) += 1>", "Select<m(i()) +=>",
+      "Apply<m(i()) += 1>", "Select<m>", "Ident<m>", "Ident at (",
+      "Literal(1)")
+    check("f()(i()) += 1",
+      "Apply<f()(i()) += 1>", "Select<f()>", "Ident at (", "Ident at (",
+      "Apply<f()(i()) += 1>", "Select<f()(i()) +=>",
+      "Apply<f()(i()) += 1>", "Select<f()>", "Ident at (", "Ident at (",
+      "Literal(1)")
+    check("f().apply(i()) *= 2",
+      "Apply(*= 2)", "Select at (", "Ident at (", "Ident at (",
+      "Apply(*= 2)", "Select at *",
+      "Apply at *", "Select at (", "Ident at (", "Ident at (",
+      "Literal(2)")
+    check("arr(0) += 1",
+      "Apply<arr(0) += 1>", "Select<arr>", "Ident at arr", "Literal at 0",
+      "Apply<arr(0) += 1>", "Select<arr(0) +=>",
+      "Apply<arr(0) += 1>", "Select<arr>", "Ident<arr>", "Literal at 0",
+      "Literal(1)")
+    check("b(0) += 1",
+      "Apply<b(0) += 1>", "Select<b>", "Ident at b", "Literal at 0",
+      "Apply<b(0) += 1>", "Select<b(0) +=>",
+      "Apply<b(0) += 1>", "Select<b>", "Ident<b>", "Literal at 0",
+      "Literal(1)")
+  }
+
+  @Test
+  def offsetPosOfIndexedAssignment(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos:false")
+    def check(stat: String, expected: String*): Unit = checkIndexed(compiler)(stat, expected: _*)
+    check("m(0) += 1",
+      "Apply((0) += 1)", "Select at m", "Ident at m", "Literal at 0",
+      "Apply((0) += 1)", "Select((0) +=)",
+      "Apply((0) += 1)", "Select at m", "Ident at m", "Literal at 0",
+      "Literal at 1")
+    check("m.apply(0) += 1",
+      "Apply((0) += 1)", "Select at m", "Ident at m", "Literal at 0",
+      "Apply((0) += 1)", "Select((0) +=)",
+      "Apply((0) += 1)", "Select at m", "Ident at m", "Literal at 0",
+      "Literal at 1")
+    check("n(0) += 1",
+      "Apply((0) += 1)", "Select at n", "Ident at n", "Literal at 0",
+      "Apply((0) += 1)", "Select((0) +=)",
+      "Apply((0) += 1)", "Apply((0) += 1)", "Select at n", "Ident at n", "Literal at 0",
+      "Select at (", "This at (",
+      "Literal at 1")
+    check("f().apply(i()) *= 2",
+      "Apply((i()) *= 2)", "Select at (", "Ident at (", "Ident at (",
+      "Apply((i()) *= 2)", "Select((i()) *=)",
+      "Apply((i()) *= 2)", "Select at (", "Ident at (", "Ident at (",
+      "Literal at 2")
+  }
+
+  @Test
+  def pointOfIndexedAssignment(): Unit =
+    for (args <- List("-Yrangepos", "-Yrangepos:false")) {
+      val compiler = newCompiler(extraArgs = s"-Ystop-after:typer $args")
+      def check(stat: String, expected: String*): Unit = {
+        val code = indexedCode(stat)
+        val trees = indexedTrees(compiler)(compileIndexed(compiler, code))
+        assertEquals(s"$args: $stat", expected.toList,
+          trees.map(t => s"${t.productPrefix} at ${wordAtPoint(code, t.pos.point)}"))
+      }
+      check("m(0) += 1",
+        "Apply at +", "Select at m", "Ident at m", "Literal at 0",
+        "Apply at +", "Select at +",
+        "Apply at +", "Select at m", "Ident at m", "Literal at 0",
+        "Literal at 1")
+      check("m.apply(0) += 1",
+        "Apply at +", "Select at m", "Ident at m", "Literal at 0",
+        "Apply at +", "Select at +",
+        "Apply at +", "Select at m", "Ident at m", "Literal at 0",
+        "Literal at 1")
+      check("t.apply[Int](0) += 1",
+        "Apply at +", "Select at t", "Ident at t", "Literal at 0",
+        "Apply at +", "Select at +",
+        "Apply at +", "TypeApply at t", "Select at t", "Ident at t", "Literal at 0",
+        "Literal at 1")
+      check("n(0) += 1",
+        "Apply at +", "Select at n", "Ident at n", "Literal at 0",
+        "Apply at +", "Select at +",
+        "Apply at +", "Apply at +", "Select at n", "Ident at n", "Literal at 0",
+        "Select at (", "This at (",
+        "Literal at 1")
+      check("f().apply(i()) *= 2",
+        "Apply at *", "Select at (", "Ident at (", "Ident at (",
+        "Apply at *", "Select at *",
+        "Apply at *", "Select at (", "Ident at (", "Ident at (",
+        "Literal at 2")
+    }
+
+  @Test
+  def validatePosOfIndexedAssignment(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yvalidate-pos:parser,typer")
+    import compiler.global._
+    def validate(stat: String): Option[String] =
+      try {
+        compileIndexed(compiler, indexedCode(stat))
+        None
+      } catch {
+        case e: ValidateException => Some(e.getMessage.takeWhile(_ != '#').trim)
+      }
+    val stats = List(
+      "m(0) += 1",
+      "m.apply(0) += 1",
+      "m2(0, 2) += 1",
+      "m(k = 0) += 1",
+      "d() += 1",
+      "n(0) += 1",
+      "t.apply[Int](0) += 1",
+      "a.b(0) += 1",
+      "this(0) += 1",
+      "f()(0) += 1",
+      "m(i()) += 1",
+      "f()(i()) += 1",
+      "f().apply(i()) *= 2",
+      "arr(0) += 1",
+      "b(0) += 1",
+      "m(\n    0) += 1",
+    )
+    for (stat <- stats)
+      assertEquals(stat, None, validate(stat))
+  }
+
+  @Test
+  def treeAtIndexedAssignment(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
+    import compiler.global._
+    def check(stat: String, text: String, expected: String): Unit = {
+      val code = indexedCode(stat)
+      val body = compileIndexed(compiler, code)
+      val start = code.indexOf(text, code.indexOf(stat))
+      val tree =
+        new Locator(Position.range(body.pos.source, start, start, start + 1)).locateIn(body)
+      assertEquals(s"$stat at $text", expected,
+        s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
+    }
+    check("m(0) += 1", "m",
+      "Block({ m(0) += 1; () })")
+    check("m(0) += 1", "(",
+      "Block({ m(0) += 1; () })")
+    check("m(0) += 1", "0",
+      "Block({ m(0) += 1; () })")
+    check("m(0) += 1", ")",
+      "Block({ m(0) += 1; () })")
+    check("m(0) += 1", "+",
+      "Block({ m(0) += 1; () })")
+    check("m(0) += 1", "1",
+      "Literal(1)")
+    check("m.apply(0) += 1", "m",
+      "Block({ m.apply(0) += 1; () })")
+    check("m.apply(0) += 1", ".apply",
+      "Block({ m.apply(0) += 1; () })")
+    check("m.apply(0) += 1", "(",
+      "Block({ m.apply(0) += 1; () })")
+    check("m.apply(0) += 1", "0",
+      "Block({ m.apply(0) += 1; () })")
+    check("m.apply(0) += 1", ")",
+      "Block({ m.apply(0) += 1; () })")
+    check("m.apply(0) += 1", "+",
+      "Apply(+= 1)")
+    check("m2(0, 2) += 1", ",",
+      "Block({ m2(0, 2) += 1; () })")
+    check("m(k = 0) += 1", "k =",
+      "Block({ m(k = 0) += 1; () })")
+    check("m(k = 0) += 1", "= 0",
+      "Block({ m(k = 0) += 1; () })")
+    check("t.apply[Int](0) += 1", "[",
+      "Block({ t.apply[Int](0) += 1; () })")
+    check("a.b(0) += 1", "a",
+      "Block({ a.b(0) += 1; () })")
+    check("this(0) += 1", "this",
+      "Block({ this(0) += 1; () })")
+    check("f()(0) += 1", "0",
+      "Block(f()(0) += 1)")
+    check("f().apply(i()) *= 2", "*",
+      "Apply(*= 2)")
+  }
+
+  @Test
+  def deprecationOfIndexedAssignment(): Unit = {
+    val compiler = newCompiler(extraArgs = "-Ystop-after:refchecks -deprecation -Yrangepos")
+    def check(stat: String, expected: String*): Unit = {
+      val code = indexedCode(stat)
+      compileIndexed(compiler, code)
+      val warnings = compiler.global.reporter.asInstanceOf[StoreReporter].infos.toList.map { info =>
+        val pos   = info.pos
+        val range = if (pos.isRange) code.substring(pos.start, pos.end) else ""
+        s"${info.msg.split(' ')(1)}($range) at ${wordAtPoint(code, pos.point)}"
+      }
+      assertEquals(stat, expected.toList, warnings)
+    }
+    check("w(0) += 1",
+      "update(w) at w", "apply(w) at w")
+    check("w.apply(0) += 1",
+      "update() at w", "apply() at w")
+  }
+
+  @Test
+  def lineNumbersOfIndexedAssignment(): Unit = {
+    import scala.tools.testkit.ASMConverters.LineNumber
+    val compiler = newCompiler()
+    def check(stat: String, expected: Int*): Unit = {
+      val method = getMethod(findClass(compiler.compileClasses(indexedCode(stat)), "C"), "v")
+      assertEquals(stat, expected.toList,
+        method.instructions.collect { case LineNumber(line, _) => line })
+    }
+    check("m(0) += 1",
+      15)
+    check("m(\n    0) += 1",
+      15, 16, 15, 16)
+    check("m.apply(\n    0) += 1",
+      15, 16, 15, 16)
   }
 
   private def handlerCode(expr: String): String =
