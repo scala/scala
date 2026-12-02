@@ -5336,22 +5336,26 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
           Assign(vble, newValue) setPos tree.pos
         }
 
-        def mkUpdate(table: Tree, indices: List[Tree], args_? : Option[List[Tree]]) =
+        def mkUpdate(table: Tree, applySelect: Tree, indices: List[Tree],
+                     args_? : Option[List[Tree]]) =
           gen.evalOnceAll(table :: indices, context.owner, fresh) {
             case tab :: is =>
-              def mkCall(name: Name, extraArgs: Tree*) =
-                Apply(
-                  Select(tab(), name) setPos table.pos,
-                  is.map(i => i()) ++ extraArgs
-                ) setPos tree.pos
-
+              // an infix tree has an opaque range even without -Yrangepos; keep it there
+              def transparent(pos: Position) = pos.makeTransparentIf(!useOffsetPositions)
+              // the update first: the first `tab()` and index calls return the written trees, which keep their ranges
+              val update = Select(tab(), nme.update) setPos transparent(table.pos)
+              val updateArgs = is.map(i => i())
+              val applyPos =
+                if (useOffsetPositions || !table.pos.isDefined) table.pos
+                else applySelect.pos.withPoint(table.pos.point).makeTransparent
               def mkApplies(core: Tree) = args_?.fold(core) { args =>
-                Apply(core, args) setPos wrappingPos(core :: args)
+                Apply(core, args) setPos transparent(wrappingPos(core :: args))
               }
-              mkCall(
-                nme.update,
-                Apply(Select(mkApplies(mkCall(nme.apply)), prefix) setPos fun.pos, args) setPos tree.pos
-              )
+              val read = mkApplies(Apply(Select(tab(), nme.apply) setPos applyPos,
+                is.map(i => i())) setPos transparent(tree.pos))
+              val op = Apply(Select(read, prefix) setPos transparent(fun.pos),
+                args) setPos transparent(tree.pos)
+              Apply(update, updateArgs :+ op) setPos tree.pos
             case _ => EmptyTree
           }
 
@@ -5367,16 +5371,16 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
 
           case Apply(fn, extra) if qual.isInstanceOf[ApplyToImplicitArgs] =>
             fn match {
-              case treeInfo.Applied(Select(table, nme.apply), _, indices :: Nil) =>
+              case treeInfo.Applied(applySelect @ Select(table, nme.apply), _, indices :: Nil) =>
                 // table(indices)(implicits)
-                mkUpdate(table, indices, Some(extra))
+                mkUpdate(table, applySelect, indices, Some(extra))
               case _  => UnexpectedTreeAssignmentConversionError(qual)
             }
 
           case Apply(fn, indices) =>
             fn match {
-              case treeInfo.Applied(Select(table, nme.apply), _, Nil) =>
-                mkUpdate(table, indices, None)
+              case treeInfo.Applied(applySelect @ Select(table, nme.apply), _, Nil) =>
+                mkUpdate(table, applySelect, indices, None)
               case _  => UnexpectedTreeAssignmentConversionError(qual)
             }
 

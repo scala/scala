@@ -283,61 +283,61 @@ class TypedTreeTest extends BytecodeTesting {
     val compiler = newCompiler(extraArgs = "-Ystop-after:typer -Yrangepos")
     def check(stat: String, expected: String*): Unit = checkIndexed(compiler)(stat, expected: _*)
     check("m(0) += 1",
-      "Apply<m(0) += 1>", "Select<m>", "Ident at m", "Literal at 0",
+      "Apply(m(0) += 1)", "Select<m>", "Ident<m>", "Literal(0)",
       "Apply<m(0) += 1>", "Select<m(0) +=>",
-      "Apply<m(0) += 1>", "Select<m>", "Ident<m>", "Literal at 0",
+      "Apply<m(0) += 1>", "Select<m>", "Ident at m", "Literal at 0",
       "Literal(1)")
     check("m.apply(0) += 1",
-      "Apply(+= 1)", "Select at m", "Ident at m", "Literal at 0",
-      "Apply(+= 1)", "Select at +",
-      "Apply at +", "Select at m", "Ident at m", "Literal at 0",
+      "Apply(m.apply(0) += 1)", "Select<m>", "Ident(m)", "Literal(0)",
+      "Apply<m.apply(0) += 1>", "Select<m.apply(0) +=>",
+      "Apply<m.apply(0) += 1>", "Select<m.apply>", "Ident at m", "Literal at 0",
       "Literal(1)")
     check("m2(0, 2) += 1",
-      "Apply<m2(0, 2) += 1>", "Select<m2>", "Ident at m2", "Literal at 0", "Literal at 2",
+      "Apply(m2(0, 2) += 1)", "Select<m2>", "Ident<m2>", "Literal(0)", "Literal(2)",
       "Apply<m2(0, 2) += 1>", "Select<m2(0, 2) +=>",
-      "Apply<m2(0, 2) += 1>", "Select<m2>", "Ident<m2>", "Literal at 0", "Literal at 2",
+      "Apply<m2(0, 2) += 1>", "Select<m2>", "Ident at m2", "Literal at 0", "Literal at 2",
       "Literal(1)")
     check("m(k = 0) += 1",
-      "Apply<m(k = 0) += 1>", "Select<m>", "Ident at m", "Literal at 0",
+      "Apply(m(k = 0) += 1)", "Select<m>", "Ident<m>", "Literal(0)",
       "Apply<m(k = 0) += 1>", "Select<m(k = 0) +=>",
-      "Apply<m(k = 0) += 1>", "Select<m>", "Ident<m>", "Literal at 0",
+      "Apply<m(k = 0) += 1>", "Select<m>", "Ident at m", "Literal at 0",
       "Literal(1)")
     check("d() += 1",
-      "Apply<d() += 1>", "Select<d>", "Ident at d", "Ident at d",
+      "Apply(d() += 1)", "Select<d>", "Ident<d>", "Ident at d",
       "Apply<d() += 1>", "Select<d() +=>",
-      "Apply<d() += 1>", "Select<d>", "Ident<d>", "Ident at d",
+      "Apply<d() += 1>", "Select<d>", "Ident at d", "Ident at d",
       "Literal(1)")
     check("n(0) += 1",
-      "Apply<n(0) += 1>", "Select<n>", "Ident at n", "Literal at 0",
+      "Apply(n(0) += 1)", "Select<n>", "Ident<n>", "Literal(0)",
       "Apply<n(0) += 1>", "Select<n(0) +=>",
-      "Apply<n(0) += 1>", "Apply<n(0) += 1>", "Select<n>", "Ident<n>", "Literal at 0",
+      "Apply<n(0) += 1>", "Apply<n(0) += 1>", "Select<n>", "Ident at n", "Literal at 0",
       "Select at (", "This at (",
       "Literal(1)")
     check("t.apply[Int](0) += 1",
-      "Apply(+= 1)", "Select at t", "Ident at t", "Literal at 0",
-      "Apply(+= 1)", "Select at +",
-      "Apply at +", "TypeApply at t", "Select at t",
+      "Apply(t.apply[Int](0) += 1)", "Select<t>", "Ident(t)", "Literal(0)",
+      "Apply<t.apply[Int](0) += 1>", "Select<t.apply[Int](0) +=>",
+      "Apply<t.apply[Int](0) += 1>", "TypeApply<t.apply>", "Select<t.apply>",
       "Ident at t", "Literal at 0",
       "Literal(1)")
     check("a.b(0) += 1",
-      "Apply<a.b(0) += 1>", "Select<a.b>", "Select at b", "Ident at a", "Literal at 0",
+      "Apply(a.b(0) += 1)", "Select<a.b>", "Select<a.b>", "Ident(a)", "Literal(0)",
       "Apply<a.b(0) += 1>", "Select<a.b(0) +=>",
-      "Apply<a.b(0) += 1>", "Select<a.b>", "Select<a.b>", "Ident at a", "Literal at 0",
+      "Apply<a.b(0) += 1>", "Select<a.b>", "Select at b", "Ident at a", "Literal at 0",
       "Literal(1)")
     check("this(0) += 1",
-      "Apply<this(0) += 1>", "Select<this>", "This at this", "Literal at 0",
+      "Apply(this(0) += 1)", "Select<this>", "This<this>", "Literal(0)",
       "Apply<this(0) += 1>", "Select<this(0) +=>",
-      "Apply<this(0) += 1>", "Select<this>", "This<this>", "Literal at 0",
+      "Apply<this(0) += 1>", "Select<this>", "This at this", "Literal at 0",
       "Literal(1)")
     check("f()(0) += 1",
-      "Apply<f()(0) += 1>", "Select<f()>", "Ident at (", "Literal at 0",
+      "Apply<f()(0) += 1>", "Select<f()>", "Ident at (", "Literal(0)",
       "Apply<f()(0) += 1>", "Select<f()(0) +=>",
       "Apply<f()(0) += 1>", "Select<f()>", "Ident at (", "Literal at 0",
       "Literal(1)")
     check("m(i()) += 1",
-      "Apply<m(i()) += 1>", "Select<m>", "Ident at m", "Ident at (",
-      "Apply<m(i()) += 1>", "Select<m(i()) +=>",
       "Apply<m(i()) += 1>", "Select<m>", "Ident<m>", "Ident at (",
+      "Apply<m(i()) += 1>", "Select<m(i()) +=>",
+      "Apply<m(i()) += 1>", "Select<m>", "Ident at m", "Ident at (",
       "Literal(1)")
     check("f()(i()) += 1",
       "Apply<f()(i()) += 1>", "Select<f()>", "Ident at (", "Ident at (",
@@ -345,19 +345,19 @@ class TypedTreeTest extends BytecodeTesting {
       "Apply<f()(i()) += 1>", "Select<f()>", "Ident at (", "Ident at (",
       "Literal(1)")
     check("f().apply(i()) *= 2",
-      "Apply(*= 2)", "Select at (", "Ident at (", "Ident at (",
-      "Apply(*= 2)", "Select at *",
-      "Apply at *", "Select at (", "Ident at (", "Ident at (",
+      "Apply<f().apply(i()) *= 2>", "Select<f()>", "Ident at (", "Ident at (",
+      "Apply<f().apply(i()) *= 2>", "Select<f().apply(i()) *=>",
+      "Apply<f().apply(i()) *= 2>", "Select<f().apply>", "Ident at (", "Ident at (",
       "Literal(2)")
     check("arr(0) += 1",
-      "Apply<arr(0) += 1>", "Select<arr>", "Ident at arr", "Literal at 0",
+      "Apply(arr(0) += 1)", "Select<arr>", "Ident<arr>", "Literal(0)",
       "Apply<arr(0) += 1>", "Select<arr(0) +=>",
-      "Apply<arr(0) += 1>", "Select<arr>", "Ident<arr>", "Literal at 0",
+      "Apply<arr(0) += 1>", "Select<arr>", "Ident at arr", "Literal at 0",
       "Literal(1)")
     check("b(0) += 1",
-      "Apply<b(0) += 1>", "Select<b>", "Ident at b", "Literal at 0",
+      "Apply(b(0) += 1)", "Select<b>", "Ident<b>", "Literal(0)",
       "Apply<b(0) += 1>", "Select<b(0) +=>",
-      "Apply<b(0) += 1>", "Select<b>", "Ident<b>", "Literal at 0",
+      "Apply<b(0) += 1>", "Select<b>", "Ident at b", "Literal at 0",
       "Literal(1)")
   }
 
@@ -473,45 +473,45 @@ class TypedTreeTest extends BytecodeTesting {
         s"${tree.productPrefix}(${code.substring(tree.pos.start, tree.pos.end)})")
     }
     check("m(0) += 1", "m",
-      "Block({ m(0) += 1; () })")
+      "Apply(m(0) += 1)")
     check("m(0) += 1", "(",
-      "Block({ m(0) += 1; () })")
+      "Apply(m(0) += 1)")
     check("m(0) += 1", "0",
-      "Block({ m(0) += 1; () })")
+      "Literal(0)")
     check("m(0) += 1", ")",
-      "Block({ m(0) += 1; () })")
+      "Apply(m(0) += 1)")
     check("m(0) += 1", "+",
-      "Block({ m(0) += 1; () })")
+      "Apply(m(0) += 1)")
     check("m(0) += 1", "1",
       "Literal(1)")
     check("m.apply(0) += 1", "m",
-      "Block({ m.apply(0) += 1; () })")
+      "Ident(m)")
     check("m.apply(0) += 1", ".apply",
-      "Block({ m.apply(0) += 1; () })")
+      "Apply(m.apply(0) += 1)")
     check("m.apply(0) += 1", "(",
-      "Block({ m.apply(0) += 1; () })")
+      "Apply(m.apply(0) += 1)")
     check("m.apply(0) += 1", "0",
-      "Block({ m.apply(0) += 1; () })")
+      "Literal(0)")
     check("m.apply(0) += 1", ")",
-      "Block({ m.apply(0) += 1; () })")
+      "Apply(m.apply(0) += 1)")
     check("m.apply(0) += 1", "+",
-      "Apply(+= 1)")
+      "Apply(m.apply(0) += 1)")
     check("m2(0, 2) += 1", ",",
-      "Block({ m2(0, 2) += 1; () })")
+      "Apply(m2(0, 2) += 1)")
     check("m(k = 0) += 1", "k =",
-      "Block({ m(k = 0) += 1; () })")
+      "Apply(m(k = 0) += 1)")
     check("m(k = 0) += 1", "= 0",
-      "Block({ m(k = 0) += 1; () })")
+      "Apply(m(k = 0) += 1)")
     check("t.apply[Int](0) += 1", "[",
-      "Block({ t.apply[Int](0) += 1; () })")
+      "Apply(t.apply[Int](0) += 1)")
     check("a.b(0) += 1", "a",
-      "Block({ a.b(0) += 1; () })")
+      "Ident(a)")
     check("this(0) += 1", "this",
-      "Block({ this(0) += 1; () })")
+      "Apply(this(0) += 1)")
     check("f()(0) += 1", "0",
-      "Block(f()(0) += 1)")
+      "Literal(0)")
     check("f().apply(i()) *= 2", "*",
-      "Apply(*= 2)")
+      "Block(f().apply(i()) *= 2)")
   }
 
   @Test
@@ -530,7 +530,7 @@ class TypedTreeTest extends BytecodeTesting {
     check("w(0) += 1",
       "update(w) at w", "apply(w) at w")
     check("w.apply(0) += 1",
-      "update() at w", "apply() at w")
+      "update(w) at w", "apply(w.apply) at w")
   }
 
   @Test
