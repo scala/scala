@@ -1583,4 +1583,81 @@ class ParserTest extends BytecodeTesting {
     check("do {\n  x()\n  y()\n} while (\n  c() &&\n  d())",
       3, 4, 6, 7, 2)
   }
+
+  /** The kind, the range and the point of each package object's package, and of the package's
+   *  name, in `code`.
+   */
+  private def packageObjects(compiler: Compiler, code: String): List[String] = {
+    import compiler.global._
+    val run = compiler.newRun()
+    run.compileSources(newSourceFile(code) :: Nil)
+    val trees = List.newBuilder[Tree]
+    run.units.next().body.foreach {
+      case t: PackageDef
+          if t.stats.exists { case m: ModuleDef => m.name == nme.PACKAGE case _ => false } =>
+        trees += t += t.pid
+      case _ =>
+    }
+    trees.result().map { t =>
+      val pos = t.pos
+      val range = if (pos.isRange) s"(${code.substring(pos.start, pos.end)})" else ""
+      s"${t.productPrefix}$range at ${code.drop(pos.point).takeWhile(_ != ' ')}"
+    }
+  }
+
+  @Test
+  def rangePosOfPackageObject(): Unit = {
+    def check(code: String, expected: String*): Unit = {
+      assertEquals(code, expected.toList, packageObjects(compiler, code))
+      assertFalse(code, compiler.global.reporter.hasErrors)
+    }
+    check("package object a0 { def x = 1 }",
+      "PackageDef(package object a0 { def x = 1 }) at object",
+      "Ident at object")
+    check("package p\npackage object a1 { def x = 1 }",
+      "PackageDef(package object a1 { def x = 1 }) at object",
+      "Ident at object")
+    check("class A\npackage object a2 { def x = 1 }",
+      "PackageDef(package object a2 { def x = 1 }) at object",
+      "Ident at object")
+    check("/** A package. */\npackage object a3 { def x = 1 }",
+      "PackageDef(package object a3 { def x = 1 }) at object",
+      "Ident at object")
+  }
+
+  @Test
+  def rangePosOfPackageObjectWithoutName(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos")
+    val code = "package object { def x = 1 }"
+    assertEquals(List(
+      "PackageDef(package object { def x = 1 }) at object",
+      "Ident at object"),
+      packageObjects(compiler, code))
+    assertTrue(compiler.global.reporter.hasErrors)
+  }
+
+  @Test
+  def offsetPosOfPackageObject(): Unit = {
+    val compiler = BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:parser -Yrangepos:false")
+    assertEquals(List(
+      "PackageDef at a0",
+      "Ident at a0"),
+      packageObjects(compiler, "package object a0 { def x = 1 }"))
+  }
+
+  @Test
+  def rangePosOfSymbolOfPackageObject(): Unit = {
+    val compiler =
+      BytecodeTesting.newCompiler(extraArgs = "-Ystop-after:typer -Yvalidate-pos:parser,typer")
+    import compiler.global._
+    val code = "package object a0 { def x = 1 }"
+    val run = compiler.newRun()
+    run.compileSources(newSourceFile(code) :: Nil)
+    assertFalse(reporter.hasErrors)
+    assertEquals(List("package object a0 { def x = 1 } at object"), run.units.next().body.collect {
+      case t: PackageDef if t.pid.name == TermName("a0") =>
+        val pos = t.symbol.pos
+        s"${code.substring(pos.start, pos.end)} at ${code.drop(pos.point).takeWhile(_ != ' ')}"
+    })
+  }
 }
