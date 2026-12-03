@@ -63,14 +63,12 @@ jobs:
           buildQuick
           triggerScalaDist
 
-  spec:
-    name: language spec
+  # The spec is built without access to any secret: the gems and the PDF tool it installs never see
+  # the deploy key, which only the spec job below holds.
+  spec-build:
+    name: build language spec
     if: github.repository == 'scala/scala'
     runs-on: ubuntu-latest
-    environment: publish-${{ github.ref_name }}
-    # rsync from an older run must not finish after a newer one
-    concurrency:
-      group: spec-${{ github.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,6 +80,7 @@ jobs:
       - name: Install PDFKiln (wkhtmltopdf)
         run: |
           wget --quiet https://github.com/pdfkiln/pdfkiln/releases/download/1.5.1/pdfkiln_1.5.1-1_amd64.deb
+          echo "d211ed24ef0707ee735114ff857a3b60ecd9f5ec9ec7bb6c6627327d6c69423f  pdfkiln_1.5.1-1_amd64.deb" | sha256sum -c -
           sudo apt-get update
           sudo apt-get install -y ./pdfkiln_1.5.1-1_amd64.deb
           rm pdfkiln_1.5.1-1_amd64.deb
@@ -90,6 +89,31 @@ jobs:
         env:
           JEKYLL_ENV: spec-pdf
       - run: scripts/generate-spec-pdf.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spec
+          path: build/spec/
+          if-no-files-found: error
+          retention-days: 7
+
+  spec:
+    name: publish language spec
+    needs: spec-build
+    runs-on: ubuntu-latest
+    environment: publish-${{ github.ref_name }}
+    # rsync from an older run must not finish after a newer one
+    concurrency:
+      group: spec-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/publish-spec.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: spec
+          path: build/spec/
       - run: scripts/publish-spec.sh
         env:
           CHARA_SPEC_SSH_KEY: ${{ secrets.CHARA_SPEC_SSH_KEY }}
