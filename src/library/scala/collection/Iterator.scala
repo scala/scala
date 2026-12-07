@@ -574,20 +574,21 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
     private[this] var nextElementDefined: Boolean = false
     private[this] var nextElement: A = _
 
-    def hasNext: Boolean = nextElementDefined || {
-      if (self.hasNext) {
-        val a = self.next()
-        if (traversedValues.add(f(a))) {
-          nextElement = a
-          nextElementDefined = true
-          true
+    def hasNext: Boolean = nextElementDefined ||
+      traversedValues != null && {
+        while (!nextElementDefined && {
+          val more = self.hasNext
+          if (!more) traversedValues = null
+          more
+        }) {
+          val a = self.next()
+          if (traversedValues.add(f(a))) {
+            nextElement = a
+            nextElementDefined = true
+          }
         }
-        else hasNext
-      } else {
-        traversedValues = null
-        false
+        nextElementDefined
       }
-    }
 
     def next(): A =
       if (hasNext) {

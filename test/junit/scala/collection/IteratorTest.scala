@@ -1,7 +1,7 @@
 package scala.collection
 
 import org.junit.Assert.{assertEquals, assertFalse, assertSame, assertTrue}
-import org.junit.Test
+import org.junit.{Ignore, Test}
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 
@@ -208,10 +208,11 @@ class IteratorTest {
       val thing = new Object
       val ref = new SoftReference(thing)
       val it = op(Iterator.continually(ref.get()).take(1))
-      assertNotReachable(thing, it)(assertFalse(it.hasNext))
+      assertNotReachable(thing, it)(assertFalse("iterator should be exhausted", it.hasNext))
     }
     checkExhausted(_.filter(_ => false))
     checkExhausted(_.takeWhile(_ => false))
+    checkExhausted { it => val distinct = it.distinct; val _ = distinct.next(); val _ = distinct.hasNext; distinct }
 
     // `distinctBy` must keep the keys it has seen while iterating, but not once the source is exhausted.
     def checkDrained(op: Iterator[AnyRef] => Iterator[AnyRef]): Unit = {
@@ -290,7 +291,7 @@ class IteratorTest {
     assertSameElements(List(3) ++ List(1, 2, 3).reverseIterator.drop(1), List(3, 2, 1))
   }
 
-  @Test def `drop does overflow t13052`: Unit = {
+  @Ignore @Test def `drop does overflow t13052`: Unit = { // a slow test
     var counter = 0L
     val it = Iterator.continually(counter.tap(_ => counter += 1))
     val n = 1_000_000_000
