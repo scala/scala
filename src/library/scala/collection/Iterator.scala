@@ -383,19 +383,25 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
     new GroupedIterator[B](self, size, step)
 
   def scanLeft[B](z: B)(op: (B, A) => B): Iterator[B] = new AbstractIterator[B] {
+    private[this] var state = 0 // 0 initial, 1 consumed initial, 2 self.hasNext, 3 done
     // `z` is only read here, in the constructor, so the iterator does not retain it after the first step.
     private[this] var acc: B = z
-    private[this] var started = false
-    override def knownSize = {
-      val thisSize = self.knownSize
-      if (started || thisSize < 0) thisSize
-      else thisSize + 1
+    private[this] def gen(): B = { val res = op(acc, self.next()); acc = res; res }
+    override def knownSize = state match {
+      case 0 => val thisSize = self.knownSize; if (thisSize < 0) -1 else thisSize + 1
+      case 3 => 0
+      case _ => self.knownSize
     }
-    def hasNext: Boolean = !started || self.hasNext
-    def next(): B = {
-      if (started) acc = op(acc, self.next())
-      else started = true
-      acc
+    def hasNext: Boolean = state match {
+      case 0 | 2 => true
+      case 3     => false
+      case _     => if (self.hasNext) { state = 2; true } else { state = 3; false }
+    }
+    def next(): B = state match {
+      case 0 => state = 1; acc
+      case 1 => gen()
+      case 2 => state = 1; gen()
+      case _ => Iterator.empty.next()
     }
   }
 
@@ -563,19 +569,25 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
     */
   def distinctBy[B](f: A => B): Iterator[A] = new AbstractIterator[A] {
 
-    private[this] val traversedValues = mutable.HashSet.empty[B]
+    // Released once `self` is exhausted.
+    private[this] var traversedValues = mutable.HashSet.empty[B]
     private[this] var nextElementDefined: Boolean = false
     private[this] var nextElement: A = _
 
-    def hasNext: Boolean = nextElementDefined || (self.hasNext && {
-      val a = self.next()
-      if (traversedValues.add(f(a))) {
-        nextElement = a
-        nextElementDefined = true
-        true
+    def hasNext: Boolean = nextElementDefined || {
+      if (self.hasNext) {
+        val a = self.next()
+        if (traversedValues.add(f(a))) {
+          nextElement = a
+          nextElementDefined = true
+          true
+        }
+        else hasNext
+      } else {
+        traversedValues = null
+        false
       }
-      else hasNext
-    })
+    }
 
     def next(): A =
       if (hasNext) {

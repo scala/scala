@@ -213,6 +213,17 @@ class IteratorTest {
     checkExhausted(_.filter(_ => false))
     checkExhausted(_.takeWhile(_ => false))
 
+    // `distinctBy` must keep the keys it has seen while iterating, but not once the source is exhausted.
+    def checkDrained(op: Iterator[AnyRef] => Iterator[AnyRef]): Unit = {
+      val thing = new Object
+      val ref = new SoftReference(thing)
+      val it = op(Iterator.continually(ref.get()).take(1))
+      assertSame(thing, it.next())
+      assertNotReachable(thing, it)(assertFalse(it.hasNext))
+    }
+    checkDrained(_.distinct)
+    checkDrained(_.distinctBy(List(_)))
+
     locally {
       val thing = new Object
       val ref = new SoftReference(thing)
@@ -864,6 +875,27 @@ class IteratorTest {
     }
     assertSameElements(List(10,11,13), scan)
     assertSameElements(List(10,-1,-1,-11,11,-2,-2,-13,13,-3), results)
+  }
+
+  @Test def `scanLeft calls source hasNext once per element`(): Unit = {
+    var calls = 0
+    val src = new AbstractIterator[Int] {
+      private[this] val underlying = Iterator(1, 2)
+      def hasNext = { calls += 1; underlying.hasNext }
+      def next() = underlying.next()
+    }
+    val it = src.scanLeft(0)(_ + _)
+    assertTrue(it.hasNext); assertTrue(it.hasNext)
+    assertEquals(0, calls)
+    assertEquals(0, it.next())
+    assertTrue(it.hasNext); assertTrue(it.hasNext)
+    assertEquals(1, calls)
+    assertEquals(1, it.next())
+    assertEquals(3, it.next())
+    assertFalse(it.hasNext); assertFalse(it.hasNext)
+    assertEquals(2, calls)
+    assertEquals(0, it.knownSize)
+    assertThrows[NoSuchElementException](it.next())
   }
 
   @Test def unfoldCorrectness(): Unit = {
