@@ -384,24 +384,21 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
 
   def scanLeft[B](z: B)(op: (B, A) => B): Iterator[B] = new AbstractIterator[B] {
     private[this] var state = 0 // 0 initial, 1 consumed initial, 2 self.hasNext, 3 done
-    // `z` is only read here, in the constructor, so the iterator does not retain it after the first step.
-    private[this] var acc: B = z
-    private[this] def gen(): B = { val res = op(acc, self.next()); acc = res; res }
+    private[this] var accum = z // z is constructorOnly
     override def knownSize = state match {
       case 0 => val thisSize = self.knownSize; if (thisSize < 0) -1 else thisSize + 1
       case 3 => 0
       case _ => self.knownSize
     }
-    def hasNext: Boolean = state match {
+    def hasNext = state match {
       case 0 | 2 => true
       case 3     => false
-      case _     => if (self.hasNext) { state = 2; true } else { state = 3; false }
+      case _     => if (self.hasNext) { state = 2 ; true } else { state = 3 ; false }
     }
-    def next(): B = state match {
-      case 0 => state = 1; acc
-      case 1 => gen()
-      case 2 => state = 1; gen()
-      case _ => Iterator.empty.next()
+    def next() = state match {
+      case 0 => state = 1 ; accum
+      case 3 => Iterator.empty.next()
+      case _ => state = 1 ; val res = op(accum, self.next()) ; accum = res ; res
     }
   }
 
