@@ -213,6 +213,13 @@ class IteratorTest {
     checkExhausted(_.filter(_ => false))
     checkExhausted(_.takeWhile(_ => false))
     checkExhausted { it => val distinct = it.distinct; val _ = distinct.next(); val _ = distinct.hasNext; distinct }
+    checkExhausted { it =>
+      val scanner = it.scanLeft("hello, world": AnyRef)((_, x) => x)
+      while (scanner.hasNext) {
+        val _ = scanner.next()
+      }
+      scanner
+    }
 
     // `distinctBy` must keep the keys it has seen while iterating, but not once the source is exhausted.
     def checkDrained(op: Iterator[AnyRef] => Iterator[AnyRef]): Unit = {

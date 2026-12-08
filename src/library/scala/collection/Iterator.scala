@@ -390,16 +390,31 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
       case 3 => 0
       case _ => self.knownSize
     }
-    def hasNext = state match {
-      case 0 | 2 => true
-      case 3     => false
-      case _     => if (self.hasNext) { state = 2 ; true } else { state = 3 ; false }
-    }
-    def next() = state match {
-      case 0 => state = 1 ; accum
-      case 3 => Iterator.empty.next()
-      case _ => state = 1 ; val res = op(accum, self.next()) ; accum = res ; res
-    }
+    def hasNext =
+      state match {
+        case 0 | 2 => true
+        case 3     => false
+        case _ if self.hasNext =>
+          state = 2
+          true
+        case _ =>
+          state = 3
+          accum = null.asInstanceOf[B] // forget state when exhausted
+          false
+      }
+    def next() =
+      state match {
+        case 0 =>
+          state = 1
+          accum
+        case 3 =>
+          Iterator.empty.next()
+        case _ =>
+          state = 1
+          val res = op(accum, self.next())
+          accum = res
+          res
+      }
   }
 
   @deprecated("Call scanRight on an Iterable instead.", "2.13.0")
