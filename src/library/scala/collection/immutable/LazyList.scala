@@ -14,7 +14,7 @@ package scala
 package collection
 package immutable
 
-import java.io.{ObjectInputStream, ObjectOutputStream}
+import java.io.{NotSerializableException, ObjectInputStream, ObjectOutputStream}
 import java.lang.{StringBuilder => JStringBuilder}
 import scala.annotation.tailrec
 import scala.collection.generic.SerializeEnd
@@ -464,9 +464,27 @@ final class LazyList[+A] private (lazyState: AnyRef /* EmptyMarker.type | () => 
     if (isEmpty) z
     else tail.foldLeft(op(z, head))(op)
 
-  // LazyList.Empty doesn't use the SerializationProxy
-  protected[this] def writeReplace(): AnyRef =
-    if (knownNonEmpty) new SerializationProxy[A](this) else this
+  // Decides on a single read of `_tail`, because default serialization would read `_tail` and `_head` at different
+  // times (see the `Function0` case). The self-calls spin, without growing the stack, while another thread is
+  // between the adjacent writes of `_tail` and `_head` in `initState`. LazyList.Empty doesn't use the
+  // SerializationProxy.
+  @tailrec protected[this] def writeReplace(): AnyRef = rawTail match {
+    case fun: Function0[_] =>
+      // Not evaluated. Default serialization writes `_tail` (in the slot of `LazyListBase`, with everything `fun`
+      // captures) before it reads `_head`, so a thread that evaluates this cell in between would leave the stream
+      // with the state function and the evaluated head. A private copy, which no other thread can evaluate, is
+      // written instead; its serialized form is that of this cell before evaluation. The stream doesn't call
+      // `writeReplace` on a replacement of the same class, so the copy is written with default serialization.
+      new LazyList[A](fun)
+    case null =>
+      if (isEvaluated) this else writeReplace() // empty, spin until `_head` is written
+    case _: LazyList[_] =>
+      if (isEvaluated) new SerializationProxy[A](this) else writeReplace() // spin until `_head` is written
+    case marker =>
+      // Being evaluated (a `Thread` or an `InRace`). Fail here, not when the marker is written: the cell can be
+      // evaluated by then, and its two fields would again be read at different times.
+      throw new NotSerializableException(marker.getClass.getName)
+  }
 
   override protected[this] def className = "LazyList"
 
