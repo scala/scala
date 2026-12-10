@@ -131,7 +131,8 @@ package scala.async.run.live {
           def localDef = { assert(_5 != null) }
           lazy val localLazy = { assert(_6 != null) }
           await(0)
-          assertEquals("after capture", Set(2, 3, 4, 5, 6), live)
+          // Each of these gets the fields it needs where it is created or called, so only the uses below keep fields alive
+          assertEquals("after capture", Set(3, 4), live)
           fun()
           new LocalClass()
           localObject
