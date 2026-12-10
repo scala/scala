@@ -1,27 +1,12 @@
 applydynamic_sip.scala:9: error: applyDynamic does not support passing a vararg parameter
   qual.sel(a, a2: _*)
        ^
-applydynamic_sip.scala:9: error: value applyDynamic is not a member of Dynamic
-error after rewriting to Test.this.qual.<applyDynamic: error>("sel")
-possible cause: maybe a wrong Dynamic method signature?
-  qual.sel(a, a2: _*)
-  ^
 applydynamic_sip.scala:10: error: applyDynamicNamed does not support passing a vararg parameter
   qual.sel(arg = a, a2: _*)
        ^
-applydynamic_sip.scala:10: error: value applyDynamicNamed is not a member of Dynamic
-error after rewriting to Test.this.qual.<applyDynamicNamed: error>("sel")
-possible cause: maybe a wrong Dynamic method signature?
-  qual.sel(arg = a, a2: _*)
-  ^
 applydynamic_sip.scala:11: error: applyDynamicNamed does not support passing a vararg parameter
   qual.sel(arg, arg2 = "a2", a2: _*)
        ^
-applydynamic_sip.scala:11: error: value applyDynamicNamed is not a member of Dynamic
-error after rewriting to Test.this.qual.<applyDynamicNamed: error>("sel")
-possible cause: maybe a wrong Dynamic method signature?
-  qual.sel(arg, arg2 = "a2", a2: _*)
-  ^
 applydynamic_sip.scala:11: error: not found: value arg
   qual.sel(arg, arg2 = "a2", a2: _*)
            ^
@@ -57,20 +42,20 @@ applydynamic_sip.scala:31: error: Int does not take parameters
 error after rewriting to Test.this.bad2.selectDynamic("sel")
 possible cause: maybe a wrong Dynamic method signature?
   bad2.sel
-  ^
+       ^
 applydynamic_sip.scala:32: error: Int does not take parameters
 error after rewriting to Test.this.bad2.applyDynamic("sel")
 possible cause: maybe a wrong Dynamic method signature?
   bad2.sel(1)
-  ^
+       ^
 applydynamic_sip.scala:33: error: Int does not take parameters
 error after rewriting to Test.this.bad2.applyDynamicNamed("sel")
 possible cause: maybe a wrong Dynamic method signature?
   bad2.sel(a = 1)
-  ^
+       ^
 applydynamic_sip.scala:34: error: Int does not take parameters
 error after rewriting to Test.this.bad2.updateDynamic("sel")
 possible cause: maybe a wrong Dynamic method signature?
   bad2.sel = 1
-  ^
-15 errors
+       ^
+12 errors

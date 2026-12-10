@@ -4685,8 +4685,10 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
           case _                              => t.children.flatMap(findSelection).headOption
         }
         findSelection(cxTree).map { case (opName, treeInfo.Applied(_, targs, _)) =>
-          val fun = atPos(wrappingPos(qual :: targs)) {
-            gen.mkTypeApply(Select(qual, opName) setPos qual.pos, targs)
+          // point at the name, as an ordinary call does
+          val selectionPos = if (treeSelection.pos.isDefined) treeSelection.pos else qual.pos
+          val fun = atPos(wrappingPos(selectionPos, qual :: targs)) {
+            gen.mkTypeApply(Select(qual, opName) setPos selectionPos.makeTransparent, targs)
           }
           if (opName == nme.updateDynamic) suppressMacroExpansion(fun) // scala/bug#7617
           val nameStringLit = {
@@ -4696,7 +4698,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
             }
           }
           markDynamicRewrite {
-            atPos(wrappingPos(qual :: fun :: nameStringLit :: Nil)) {
+            atPos(wrappingPos(selectionPos, qual :: fun :: nameStringLit :: Nil)) {
               Apply(fun, List(nameStringLit))
             }
           }
@@ -5326,29 +5328,34 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
 
       def convertToAssignment(fun: Tree, qual: Tree, name: Name, args: List[Tree]): Tree = {
         val prefix = name.toTermName stripSuffix nme.EQL
-        def mkAssign(vble: Tree): Tree =
-          Assign(
-            vble,
-            Apply(
-              Select(vble.duplicate, prefix) setPos fun.pos.focus, args) setPos tree.pos.makeTransparent
-          ) setPos tree.pos
+        def mkAssign(vble: Tree): Tree = {
+          // an infix `fun` has a range even without -Yrangepos
+          val funpos = if (useOffsetPositions) fun.pos.focus else fun.pos.makeTransparent
+          val operator = Select(vble.duplicate, prefix) setPos funpos
+          val newValue = Apply(operator, args) setPos tree.pos.makeTransparent
+          Assign(vble, newValue) setPos tree.pos
+        }
 
-        def mkUpdate(table: Tree, indices: List[Tree], args_? : Option[List[Tree]]) =
+        def mkUpdate(table: Tree, applySelect: Tree, indices: List[Tree],
+                     args_? : Option[List[Tree]]) =
           gen.evalOnceAll(table :: indices, context.owner, fresh) {
             case tab :: is =>
-              def mkCall(name: Name, extraArgs: Tree*) =
-                Apply(
-                  Select(tab(), name) setPos table.pos,
-                  is.map(i => i()) ++ extraArgs
-                ) setPos tree.pos
-
+              // an infix tree has an opaque range even without -Yrangepos; keep it there
+              def transparent(pos: Position) = pos.makeTransparentIf(!useOffsetPositions)
+              // the update first: the first `tab()` and index calls return the written trees, which keep their ranges
+              val update = Select(tab(), nme.update) setPos transparent(table.pos)
+              val updateArgs = is.map(i => i())
+              val applyPos =
+                if (useOffsetPositions || !table.pos.isDefined) table.pos
+                else applySelect.pos.withPoint(table.pos.point).makeTransparent
               def mkApplies(core: Tree) = args_?.fold(core) { args =>
-                Apply(core, args) setPos wrappingPos(core :: args)
+                Apply(core, args) setPos transparent(wrappingPos(core :: args))
               }
-              mkCall(
-                nme.update,
-                Apply(Select(mkApplies(mkCall(nme.apply)), prefix) setPos fun.pos, args) setPos tree.pos
-              )
+              val read = mkApplies(Apply(Select(tab(), nme.apply) setPos applyPos,
+                is.map(i => i())) setPos transparent(tree.pos))
+              val op = Apply(Select(read, prefix) setPos transparent(fun.pos),
+                args) setPos transparent(tree.pos)
+              Apply(update, updateArgs :+ op) setPos tree.pos
             case _ => EmptyTree
           }
 
@@ -5364,16 +5371,16 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
 
           case Apply(fn, extra) if qual.isInstanceOf[ApplyToImplicitArgs] =>
             fn match {
-              case treeInfo.Applied(Select(table, nme.apply), _, indices :: Nil) =>
+              case treeInfo.Applied(applySelect @ Select(table, nme.apply), _, indices :: Nil) =>
                 // table(indices)(implicits)
-                mkUpdate(table, indices, Some(extra))
+                mkUpdate(table, applySelect, indices, Some(extra))
               case _  => UnexpectedTreeAssignmentConversionError(qual)
             }
 
           case Apply(fn, indices) =>
             fn match {
-              case treeInfo.Applied(Select(table, nme.apply), _, Nil) =>
-                mkUpdate(table, indices, None)
+              case treeInfo.Applied(applySelect @ Select(table, nme.apply), _, Nil) =>
+                mkUpdate(table, applySelect, indices, None)
               case _  => UnexpectedTreeAssignmentConversionError(qual)
             }
 
@@ -5988,7 +5995,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
         val Try(block, catches, finalizer) = tree
         val block1   = typed(block, pt)
         val cases    = catches match {
-          case CaseDef(EmptyTree, EmptyTree, catchExpr) :: Nil =>
+          case (handler @ CaseDef(EmptyTree, EmptyTree, catchExpr)) :: Nil =>
             val e = typed(catchExpr, functionType(List(ThrowableTpe), pt))
             val catcher =
               if (isPartialFunctionType(e.tpe)) treeBuilder.makeCatchFromExpr(e)
@@ -5996,7 +6003,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
                 warn(e.pos, nme.WILDCARD)
                 treeBuilder.makeCatchFromFunc(e)
               }
-            catcher :: Nil
+            (if (useOffsetPositions) catcher else atPos(handler.pos)(catcher)) :: Nil
           case _ => catches
         }
         val catches1 = typedCases(cases, ThrowableTpe, pt)
