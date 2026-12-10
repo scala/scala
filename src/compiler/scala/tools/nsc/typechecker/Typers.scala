@@ -2783,6 +2783,8 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
 
       // need to duplicate the cases before typing them to generate the apply method, or the symbols will be all messed up
       val casesTrue = cases.map(deriveCaseDef(_)(x => atPos(x.pos.focus)(TRUE)).duplicate)
+      // type a copy, as typedVirtualizedMatch does; on a retry, the cases hold the binders of the failed attempt
+      def casesCopy = cases.map(duplicateAndKeepPositions).asInstanceOf[List[CaseDef]]
 
       // must generate a new tree every time
       def selector(paramSym: Symbol): Tree = gen.mkUnchecked(
@@ -2836,7 +2838,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
         // First, type without the default case; only the cases provided
         // by the user are typed. The LUB of these becomes `B`, the lower
         // bound of `B1`, which in turn is the result type of the default case
-        val match0 = methodBodyTyper.typedMatch(selector(x), cases, mode, resTp)
+        val match0 = methodBodyTyper.typedMatch(selector(x), casesCopy, mode, resTp)
         val matchResTp = match0.tpe
 
         B1 setInfo TypeBounds.lower(matchResTp) // patch info
@@ -2929,7 +2931,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
         val methodBodyTyper = synthMethodTyper(methodSym)
         if (!paramSynthetic) methodBodyTyper.context.scope enter paramSym
 
-        val match_ = methodBodyTyper.typedMatch(selector(paramSym), cases, mode, resTp)
+        val match_ = methodBodyTyper.typedMatch(selector(paramSym), casesCopy, mode, resTp)
 
         val matchResTp = match_.tpe
         methodSym setInfo MethodType(List(paramSym), matchResTp) // patch info
@@ -3800,8 +3802,8 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
               //         evaluation order. During this process, it calls `changeOwner` on symbols that
               //         are transplanted underneath synthetic temporary vals.
               //
-              //         Here, we keep track of the symbols owned by `context.owner` to enable us to
-              //         rollback, so that we don't end up with "orphaned" symbols.
+              //         Here, if names/defaults fail, we roll back the owners of the transplanted
+              //         symbols to `context.owner`, so that we don't end up with "orphaned" symbols.
               //
               //         TODO: Find a better way!
               //
@@ -3809,14 +3811,6 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
               //         clone local symbols in the duplicated tree to truly isolate things (in the spirit of BodyDuplicator),
               //         or, better yet, disentangle the logic in `transformNamedApplication` so that we could
               //         determine whether names/defaults is viable *before* transforming trees.
-              def ownerOf(sym: Symbol) = if (sym == null || sym == NoSymbol) NoSymbol else sym.owner
-              val symsOwnedByContextOwner = tree.collect {
-                case t @ (_: DefTree | _: Function) if ownerOf(t.symbol) == context.owner => t.symbol
-              }
-              def rollbackNamesDefaultsOwnerChanges(): Unit = {
-                symsOwnedByContextOwner foreach (_.owner = context.owner)
-              }
-
               val fun1 = transformNamedApplication(Typer.this, mode, pt)(fun, x => x)
               if (fun1.isErroneous) duplErrTree
               else {
@@ -3848,7 +3842,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
 
                   doTypedApply(tree, if (blockIsEmpty) fun else fun1, allArgs, mode, pt).tap(checkRecursive)
                 } else {
-                  rollbackNamesDefaultsOwnerChanges()
+                  new ChangeOutermostOwnerTraverser(context.owner, context.owner).traverse(fun)
                   tryTupleApply orElse {
                     // If we don't have enough arguments we still try to type the arguments that we do have, in order to
                     // propagate known types throughout the subtree to support queries in the presentation compiler.
@@ -5072,7 +5066,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
           val pos = methodValue.pos
           // must create it here to change owner (normally done by typed's typedFunction)
           val funSym = context.owner.newAnonymousFunctionValue(pos)
-          new ChangeOwnerTraverser(context.owner, funSym) traverse methodValue
+          new ChangeOutermostOwnerTraverser(context.owner, funSym) traverse methodValue
 
           val result = typed(Function(Nil, methodValue) setSymbol funSym setPos pos, mode, pt)
 
@@ -5171,6 +5165,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
                   if (!pt.isError) adaptToArguments(qual, name, args1, pt)
                   else qual
                 if (qual1 ne qual) {
+                  new ChangeOutermostOwnerTraverser(context.owner, context.owner).traverse(qual)
                   val tree1 = Apply(Select(qual1, name) setPos fun.pos, args1) setPos tree.pos
                   return context withinSecondTry typed1(tree1, mode, pt)
                 }
@@ -5580,7 +5575,7 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
               vsym.setInfo(uncheckedBounds(qual.tpe))
               val vdef = atPos(vsym.pos)(ValDef(vsym, focusInPlace(qual)) setType NoType)
               context.pendingStabilizers ::= vdef
-              qual.changeOwner(context.owner -> vsym)
+              new ChangeOutermostOwnerTraverser(context.owner, vsym).apply(qual)
               val newQual = Ident(vsym) setType singleType(NoPrefix, vsym) setPos qual.pos.focus
               return typedSelect(tree, newQual, name).modifyType(_.map {
                 // very specific fix for scala/bug#12987 (details in the ticket)
