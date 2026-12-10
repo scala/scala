@@ -141,7 +141,9 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
     def next() =
       if (hdDefined) {
         hdDefined = false
-        hd
+        val res = hd
+        hd = null.asInstanceOf[A]
+        res
       } else self.next()
   }
 
@@ -381,34 +383,38 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
     new GroupedIterator[B](self, size, step)
 
   def scanLeft[B](z: B)(op: (B, A) => B): Iterator[B] = new AbstractIterator[B] {
-    // We use an intermediate iterator that iterates through the first element `z`
-    // and then that will be modified to iterate through the collection
-    private[this] var current: Iterator[B] =
-      new AbstractIterator[B] {
-        override def knownSize = {
-          val thisSize = self.knownSize
-
-          if (thisSize < 0) -1
-          else thisSize + 1
-        }
-        def hasNext: Boolean = true
-        def next(): B = {
-          // Here we change our self-reference to a new iterator that iterates through `self`
-          current = new AbstractIterator[B] {
-            private[this] var acc = z
-            def next(): B = {
-              acc = op(acc, self.next())
-              acc
-            }
-            def hasNext: Boolean = self.hasNext
-            override def knownSize = self.knownSize
-          }
-          z
-        }
+    private[this] var state = 0 // 0 initial, 1 consumed initial, 2 self.hasNext, 3 done
+    private[this] var accum = z // z is constructorOnly
+    override def knownSize = state match {
+      case 0 => val thisSize = self.knownSize; if (thisSize < 0) -1 else thisSize + 1
+      case 3 => 0
+      case _ => self.knownSize
+    }
+    def hasNext =
+      state match {
+        case 0 | 2 => true
+        case 3     => false
+        case _ if self.hasNext =>
+          state = 2
+          true
+        case _ =>
+          state = 3
+          accum = null.asInstanceOf[B] // forget state when exhausted
+          false
       }
-    override def knownSize = current.knownSize
-    def next(): B = current.next()
-    def hasNext: Boolean = current.hasNext
+    def next() =
+      state match {
+        case 0 =>
+          state = 1
+          accum
+        case 3 =>
+          Iterator.empty.next()
+        case _ =>
+          state = 1
+          val res = op(accum, self.next())
+          accum = res
+          res
+      }
   }
 
   @deprecated("Call scanRight on an Iterable instead.", "2.13.0")
@@ -484,20 +490,23 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
     private[this] var hdDefined: Boolean = false
 
     def hasNext: Boolean = hdDefined || {
-      if (!self.hasNext) return false
-      hd = self.next()
-      while (p(hd) == isFlipped) {
-        if (!self.hasNext) return false
-        hd = self.next()
-      } 
-      hdDefined = true
-      true 
+      while (self.hasNext) {
+        val x = self.next()
+        if (p(x) != isFlipped) {
+          hd = x
+          hdDefined = true
+          return true
+        }
+      }
+      false
     }
 
     def next() =
       if (hasNext) {
         hdDefined = false
-        hd
+        val res = hd
+        hd = null.asInstanceOf[A]
+        res
       }
       else Iterator.empty.next()
   }
@@ -542,7 +551,14 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
       }
       status == 1/*Found*/
     }
-    def next() = if (hasNext) { status = 0/*Seek*/; hd } else Iterator.empty.next()
+    def next() =
+      if (hasNext) {
+        status = 0/*Seek*/
+        val res = hd
+        hd = null.asInstanceOf[B]
+        res
+      }
+      else Iterator.empty.next()
   }
 
   /**
@@ -565,24 +581,33 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
     */
   def distinctBy[B](f: A => B): Iterator[A] = new AbstractIterator[A] {
 
-    private[this] val traversedValues = mutable.HashSet.empty[B]
+    // Released once `self` is exhausted.
+    private[this] var traversedValues = mutable.HashSet.empty[B]
     private[this] var nextElementDefined: Boolean = false
     private[this] var nextElement: A = _
 
-    def hasNext: Boolean = nextElementDefined || (self.hasNext && {
-      val a = self.next()
-      if (traversedValues.add(f(a))) {
-        nextElement = a
-        nextElementDefined = true
-        true
+    def hasNext: Boolean = nextElementDefined ||
+      traversedValues != null && {
+        while (!nextElementDefined && {
+          val more = self.hasNext
+          if (!more) traversedValues = null
+          more
+        }) {
+          val a = self.next()
+          if (traversedValues.add(f(a))) {
+            nextElement = a
+            nextElementDefined = true
+          }
+        }
+        nextElementDefined
       }
-      else hasNext
-    })
 
     def next(): A =
       if (hasNext) {
         nextElementDefined = false
-        nextElement
+        val res = nextElement
+        nextElement = null.asInstanceOf[A]
+        res
       } else {
         Iterator.empty.next()
       }
@@ -644,12 +669,22 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
     private[this] var tail: Iterator[A] = self
 
     def hasNext = hdDefined || tail.hasNext && {
-      hd = tail.next()
-      if (p(hd)) hdDefined = true
+      val x = tail.next()
+      if (p(x)) {
+        hd = x
+        hdDefined = true
+      }
       else tail = Iterator.empty
       hdDefined
     }
-    def next() = if (hasNext) { hdDefined = false; hd } else Iterator.empty.next()
+    def next() =
+      if (hasNext) {
+        hdDefined = false
+        val res = hd
+        hd = null.asInstanceOf[A]
+        res
+      }
+      else Iterator.empty.next()
   }
 
   def drop(n: Int): Iterator[A] = sliceIterator(n, -1)
@@ -679,7 +714,9 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
         if (status == 1) self.next()
         else {
           status = 1
-          fst
+          val res = fst
+          fst = null.asInstanceOf[A]
+          res
         }
       }
       else Iterator.empty.next()
@@ -725,7 +762,12 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
       }
       def next() = {
         if (hasNext) {
-          if (status == 1) { status = 0; hd }
+          if (status == 1) {
+            status = 0
+            val res = hd
+            hd = null.asInstanceOf[A]
+            res
+          }
           else lookahead.dequeue()
         }
         else Iterator.empty.next()
@@ -734,7 +776,7 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
       def finish(): Boolean = status match {
         case -2 => status = -1 ; true
         case -1 => false
-        case  1 => store(hd) ; status = 0 ; finish()
+        case  1 => store(hd) ; hd = null.asInstanceOf[A] ; status = 0 ; finish()
         case  0 =>
           status = -1
           while (self.hasNext) {
@@ -747,7 +789,12 @@ trait Iterator[+A] extends IterableOnce[A] with IterableOnceOps[A, Iterator, Ite
           }
           false
       }
-      def trailer: A = hd
+      /** The first element of the trailing iterator; called once, when that iterator returns it. */
+      def trailer: A = {
+        val res = hd
+        hd = null.asInstanceOf[A]
+        res
+      }
     }
 
     val leading = new Leading

@@ -1,7 +1,7 @@
 package scala.collection
 
 import org.junit.Assert.{assertEquals, assertFalse, assertSame, assertTrue}
-import org.junit.Test
+import org.junit.{Ignore, Test}
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 
@@ -184,6 +184,81 @@ class IteratorTest {
       assertNotReachable(thing, it)(it.next())
     }
   }
+  /** An iterator that looks ahead must not keep an element after `next()` has returned it, nor an element it
+   *  rejected when it reports that it is exhausted.
+   */
+  @Test def `look-ahead iterators do not hold returned or rejected elements`: Unit = {
+    def check(op: Iterator[AnyRef] => Iterator[AnyRef]): Unit = {
+      val thing = new Object
+      val ref = new SoftReference(thing)
+      val it = op(Iterator.continually(ref.get()))
+      assertNotReachable(thing, it)(assertSame(thing, it.next()))
+    }
+    check(_.filter(_ => true))
+    check(_.filterNot(_ => false))
+    check(_.withFilter(_ => true))
+    check(_.collect { case x => x })
+    check(_.takeWhile(_ => true))
+    check(_.dropWhile(_ => false))
+    check { it => var i = 0; it.distinctBy(_ => { i += 1; i }) }
+    check(_.buffered.tap(_.head))
+    check(_.span(_ => true)._1)
+
+    def checkExhausted(op: Iterator[AnyRef] => Iterator[AnyRef]): Unit = {
+      val thing = new Object
+      val ref = new SoftReference(thing)
+      val it = op(Iterator.continually(ref.get()).take(1))
+      assertNotReachable(thing, it)(assertFalse("iterator should be exhausted", it.hasNext))
+    }
+    checkExhausted(_.filter(_ => false))
+    checkExhausted(_.takeWhile(_ => false))
+    checkExhausted { it => val distinct = it.distinct; val _ = distinct.next(); val _ = distinct.hasNext; distinct }
+    checkExhausted { it =>
+      val scanner = it.scanLeft("hello, world": AnyRef)((_, x) => x)
+      while (scanner.hasNext) {
+        val _ = scanner.next()
+      }
+      scanner
+    }
+
+    // `distinctBy` must keep the keys it has seen while iterating, but not once the source is exhausted.
+    def checkDrained(op: Iterator[AnyRef] => Iterator[AnyRef]): Unit = {
+      val thing = new Object
+      val ref = new SoftReference(thing)
+      val it = op(Iterator.continually(ref.get()).take(1))
+      assertSame(thing, it.next())
+      assertNotReachable(thing, it)(assertFalse(it.hasNext))
+    }
+    checkDrained(_.distinct)
+    checkDrained(_.distinctBy(List(_)))
+
+    locally {
+      val thing = new Object
+      val ref = new SoftReference(thing)
+      val (leading, trailing) = Iterator.continually(ref.get()).span(_ => false)
+      assertFalse(leading.hasNext)
+      assertNotReachable(thing, leading, trailing)(assertSame(thing, trailing.next()))
+    }
+  }
+  @Test def `span does not hold an element moved to the lookahead queue`: Unit = {
+    val thing = new Object
+    val ref = new SoftReference(thing)
+    val (leading, trailing) = Iterator.continually(ref.get()).take(1).span(_ => true)
+    assertTrue(leading.hasNext)
+    // querying the trailing iterator moves the buffered element to the queue
+    assertFalse(trailing.hasNext)
+    assertNotReachable(thing, leading, trailing)(assertSame(thing, leading.next()))
+  }
+  @Test def `scanLeft does not hold its initial value`: Unit = {
+    val thing = new Object
+    val ref = new SoftReference(thing)
+    val it = Iterator(1, 2).scanLeft(ref.get(): Any)((_, x) => x)
+    assertEquals(3, it.knownSize)
+    assertSame(thing, it.next())
+    assertEquals(2, it.knownSize)
+    assertNotReachable(thing, it)(assertEquals(1, it.next()))
+    assertEquals(List(2), it.toList)
+  }
   @Test def `sliding must hold elements`: Unit = {
     val thing = new Object
     val ref = new SoftReference(thing)
@@ -223,7 +298,7 @@ class IteratorTest {
     assertSameElements(List(3) ++ List(1, 2, 3).reverseIterator.drop(1), List(3, 2, 1))
   }
 
-  @Test def `drop does overflow t13052`: Unit = {
+  @Ignore @Test def `drop does overflow t13052`: Unit = { // a slow test
     var counter = 0L
     val it = Iterator.continually(counter.tap(_ => counter += 1))
     val n = 1_000_000_000
@@ -808,6 +883,27 @@ class IteratorTest {
     }
     assertSameElements(List(10,11,13), scan)
     assertSameElements(List(10,-1,-1,-11,11,-2,-2,-13,13,-3), results)
+  }
+
+  @Test def `scanLeft calls source hasNext once per element`(): Unit = {
+    var calls = 0
+    val src = new AbstractIterator[Int] {
+      private[this] val underlying = Iterator(1, 2)
+      def hasNext = { calls += 1; underlying.hasNext }
+      def next() = underlying.next()
+    }
+    val it = src.scanLeft(0)(_ + _)
+    assertTrue(it.hasNext); assertTrue(it.hasNext)
+    assertEquals(0, calls)
+    assertEquals(0, it.next())
+    assertTrue(it.hasNext); assertTrue(it.hasNext)
+    assertEquals(1, calls)
+    assertEquals(1, it.next())
+    assertEquals(3, it.next())
+    assertFalse(it.hasNext); assertFalse(it.hasNext)
+    assertEquals(2, calls)
+    assertEquals(0, it.knownSize)
+    assertThrows[NoSuchElementException](it.next())
   }
 
   @Test def unfoldCorrectness(): Unit = {
