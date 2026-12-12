@@ -190,6 +190,15 @@ class FormatInterpolatorTest {
     errAt("f\"${null}%#s\"", "null" -> "type mismatch;\n found   : Null(null)\n required: java.util.Formattable"),
   )
 
+  // A boxed arg is unboxed to the type its conversion takes, so null formats as zero, where `format`
+  // gives "null". 2.13.18 does the same. A reference formats the arg as it is.
+  @Test def boxedNull(): Unit = check(
+    ok("{ val n: Integer = null; f\"$n%d\" }", "0"),
+    ok("{ val n: java.lang.Long = null; f\"$n%x\" }", "0"),
+    ok("{ val n: java.lang.Double = null; f\"$n%.1f\" }", "0.0"),
+    ok("{ val n: Integer = null; f\"$n%s %<d\" }", "null null"),
+  )
+
   // a Formattable formats itself, also if nothing else is formatted
   @Test def formattable(): Unit = check(
     ok("f\"$x\"", "xxx"),
