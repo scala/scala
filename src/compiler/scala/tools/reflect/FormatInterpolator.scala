@@ -72,7 +72,7 @@ abstract class FormatInterpolator {
       val program = resolve(parts.map(_.pieces), args.length, !invalid(_))
       program.problems.foreach { case (n, p) => report(parts(n), p) }
       val actuals = typeCheck(parts, program, invalid)
-      if (hasErrors) constant("") // a tree that does not need expanding again
+      if (hasErrors) stringLiteral("") // a tree that does not need expanding again
       else generate(parts, program, actuals)
     }
 
@@ -227,9 +227,9 @@ abstract class FormatInterpolator {
 
     private def generate(parts: List[Part], program: Program, actuals: List[Tree]): Tree =
       if (actuals.forall(treeInfo.isLiteralString) && program.isFoldable)
-        constant(String.format(java.util.Locale.ROOT, program.format, actuals.map(_.asInstanceOf[Literal].value.stringValue): _*))
+        stringLiteral(String.format(java.util.Locale.ROOT, program.format, actuals.map(_.asInstanceOf[Literal].value.stringValue): _*))
       else if (program.isPlain) {
-        val lits = program.plainParts.zip(parts).map { case (s, part) => atPos(part.tree.pos)(constant(s)) }
+        val lits = program.plainParts.zip(parts).map { case (s, part) => atPos(part.tree.pos)(stringLiteral(s)) }
         withoutLinting { // already warned
           concatenate(lits, actuals.map(asString))
         }
@@ -311,7 +311,7 @@ abstract class FormatInterpolator {
     else all.head + all.tail.map { case req(what) => what case _ => "?" }.mkString(", ", ", ", "")
   }
 
-  private def constant(s: String): Tree = Literal(Constant(s)).setType(ConstantType(Constant(s)))
+  private def stringLiteral(s: String): Tree = Literal(Constant(s)).setType(ConstantType(Constant(s)))
 
   // Positions and escapes
 
