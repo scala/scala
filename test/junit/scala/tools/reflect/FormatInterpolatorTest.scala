@@ -190,13 +190,24 @@ class FormatInterpolatorTest {
     errAt("f\"${null}%#s\"", "null" -> "type mismatch;\n found   : Null(null)\n required: java.util.Formattable"),
   )
 
-  // A boxed arg is unboxed to the type its conversion takes, so null formats as zero, where `format`
-  // gives "null". 2.13.18 does the same. A reference formats the arg as it is.
+  // a boxed arg is formatted as it is, not unboxed, so null formats as "null", as `format` does
   @Test def boxedNull(): Unit = check(
-    ok("{ val n: Integer = null; f\"$n%d\" }", "0"),
-    ok("{ val n: java.lang.Long = null; f\"$n%x\" }", "0"),
-    ok("{ val n: java.lang.Double = null; f\"$n%.1f\" }", "0.0"),
+    ok("{ val n: Integer = null; f\"$n%d\" }", "null"),
+    ok("{ val n: java.lang.Long = null; f\"$n%x\" }", "null"),
+    ok("{ val n: java.lang.Long = null; f\"$n%tY\" }", "null"),
+    ok("{ val n: java.lang.Double = null; f\"$n%f $n%.1f\" }", "null n"),
+    ok("{ val n: java.lang.Float = null; f\"$n%a\" }", "null"),
+    ok("{ val n: java.lang.Character = null; f\"$n%c\" }", "null"),
+    ok("{ val n: java.lang.Byte = null; f\"$n%c\" }", "null"),
+    ok("{ val n: java.lang.Boolean = null; f\"$n%b\" }", "false"),
     ok("{ val n: Integer = null; f\"$n%s %<d\" }", "null null"),
+    ok("{ val n: java.math.BigInteger = null; f\"$n%d\" }", "null"),
+    ok("{ val n: java.math.BigDecimal = null; f\"$n%f\" }", "null"),
+    // and the value is formatted as it is otherwise
+    ok("{ val n: Integer = 255; f\"$n%x $n%+d\" }", "ff +255"),
+    ok("{ val n: java.lang.Character = 'a'; f\"$n%c\" }", "a"),
+    ok("{ val n: java.lang.Long = 0L; f\"$n%tY\" }", "1970"),
+    err("{ val n: Integer = 1; f\"$n%+x\" }", 27 -> "only use '+' for BigInt conversions to o, x, X"),
   )
 
   // a Formattable formats itself, also if nothing else is formatted

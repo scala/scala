@@ -163,6 +163,8 @@ abstract class FormatInterpolator {
       val found =
         if (isNullForFormattable(spec, tpe)) None
         else acc.exact.find(tpe <:< _).map(t => (arg, t))
+          // the formatter takes the boxed value as it is: unboxing would turn null into zero
+          .orElse(if (tpe <:< NullTpe) None else acc.exact.find(t => boxedClass.get(t.typeSymbol).exists(b => tpe <:< b.tpe)).map(t => (arg, t)))
           .orElse(acc.exact.iterator.map(converted).collectFirst { case Some(r) => r })
           .orElse(acc.others.find(tpe <:< _).map(t => (arg, t)))
       if (found.isEmpty) error(arg.pos, mismatchMessage(tpe, acc.all.filter(_ != AnyTpe)))
