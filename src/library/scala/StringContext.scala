@@ -180,7 +180,7 @@ case class StringContext(parts: String*) {
    *  The format string is the concatenation of the `parts` strings, with two changes:
    *
    *   1. If a `parts` string other than the first does not start with a specifier for the argument
-   *      before it, `%s` is inserted. `%%`, `%n`, and a specifier that refers to an argument as in 2.
+   *      before it, `%s` is inserted. `%%`, `%n`, and a specifier that refers to a different argument as in 2.
    *      are not specifiers for the argument before them. If the argument's specifier has an index,
    *      the index is dropped.
    *
