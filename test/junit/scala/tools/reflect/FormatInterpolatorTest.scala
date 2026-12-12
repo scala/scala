@@ -144,6 +144,17 @@ class FormatInterpolatorTest {
     err("f\"$d%d\\t\\u0041$\"%-%\"", 17 -> "Flag '-' requires a width"),
   )
 
+  // a part with a bad escape is not checked further: its raw text is not the format
+  @Test def badEscapeOnly(): Unit = {
+    def badQ(part: String) = s"invalid escape '\\q' not one of [\\b, \\t, \\n, \\f, \\r, \\s, \\\\, \\\", \\', \\uxxxx] at index 0 in \"$part\". Use \\\\ for literal \\."
+    check(
+      err("f\"$d\\q%d\"", 4 -> badQ("\\q%d")),
+      err("f\"$d\\q%-d\"", 4 -> badQ("\\q%-d")),
+      // other parts are
+      err("f\"$d\\q$d%-d\"", 4 -> badQ("\\q"), 9 -> "Flag '-' requires a width"),
+    )
+  }
+
   @Test def moreChecks(): Unit = check(
     err("f\"$s%.2147483648s\"", 6 -> "Precision out of range"),
     err("f\"$s%-b\"", 5 -> "Flag '-' requires a width"),

@@ -93,11 +93,16 @@ abstract class FormatInterpolator {
 
     private def parsePart(tree: Tree): Part = tree match {
       case Literal(Constant(raw: String)) =>
-        var escaped = true
-        val text =
-          try StringContext.processEscapes(raw)
-          catch escapeHatch(raw, sourcePosAt(tree.pos, raw, escapes = false)).andThen { s => escaped = false; s }
-        new Part(tree, text, parse(text), sourcePosAt(tree.pos, text, escapes = escaped))
+        val rawPosAt = sourcePosAt(tree.pos, raw, escapes = false)
+        try {
+          val text = StringContext.processEscapes(raw)
+          new Part(tree, text, parse(text), sourcePosAt(tree.pos, text, escapes = true))
+        }
+        catch escapeHatch(raw, rawPosAt).andThen { _ =>
+          // the raw text is not the format, so it has no specifiers to check
+          hasErrors = true
+          new Part(tree, raw, Nil, rawPosAt)
+        }
       case _ =>
         error(tree.pos, "parts of an f-interpolation must be string literals")
         new Part(tree, "", Nil, _ => tree.pos)
