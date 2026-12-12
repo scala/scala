@@ -203,7 +203,9 @@ abstract class FormatInterpolator {
         case Kind.String =>
           // at the arg if the conversion is inserted, as for the s interpolator
           def lintAt = if (use.spec.isEmpty) args(use.arg - 1).pos else at(_.conversionAt)
-          if (linting && !(argTpe =:= StringTpe))
+          // a Formattable formats itself with `formatTo`
+          def formatsItself = argTpe <:< FormattableTpe && !(argTpe <:< NullTpe)
+          if (linting && !(argTpe.widen =:= StringTpe) && !formatsItself)
             if (argTpe.typeSymbol eq UnitClass)
               warning(lintAt, "interpolated Unit value", WFlagTostringInterpolated)
             else if (!isPrimitiveValueType(argTpe))
