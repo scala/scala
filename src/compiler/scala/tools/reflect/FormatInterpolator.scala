@@ -246,8 +246,8 @@ abstract class FormatInterpolator {
     private def asString(actual: Tree): Tree = {
       val tpe = actual.tpe.dealiasWiden
       def formatted(t: Tree) = formatCall("%s", t :: Nil)
-      if (tpe <:< FormattableTpe) c.typecheck(atPos(actual.pos)(formatted(actual)))
-      else if (isPrimitiveValueType(tpe) || tpe <:< NullTpe || global.analyzer.neverMatches(tpe, FormattableTpe)) actual
+      if (isPrimitiveValueType(tpe) || tpe <:< NullTpe || global.analyzer.neverMatches(tpe, FormattableTpe)) actual
+      else if (tpe <:< FormattableTpe) c.typecheck(atPos(actual.pos)(formatted(actual)))
       else {
         val x = TermName(c.freshName("arg$"))
         c.typecheck(atPos(actual.pos)(q"""{
