@@ -446,7 +446,10 @@ final class ArrayOps[A](private val xs: Array[A]) extends AnyVal {
     *  @return An iterator producing arrays of size `size`, except the
     *          last will be less than size `size` if the elements don't divide evenly.
     */
-  def grouped(size: Int): Iterator[Array[A]] = new ArrayOps.GroupedIterator[A](xs, size)
+  def grouped(size: Int): Iterator[Array[A]] = {
+    require(size > 0, s"size=$size, but it must be positive")
+    new ArrayOps.GroupedIterator[A](xs, size)
+  }
 
   /** Splits this array into a prefix/suffix pair according to a predicate.
     *
