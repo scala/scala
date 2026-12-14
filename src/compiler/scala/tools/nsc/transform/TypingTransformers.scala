@@ -62,7 +62,8 @@ trait TypingTransformers extends TypeAssigners {
       if (materialized < frames) frameOwners(frames - 1)
       else if (_localTyper eq null) rootMirror.RootClass
       else _localTyper.context.owner
-    override protected def fallbackTyper(why: String): analyzer.Typer = localTyper
+
+    override protected def fallbackTyper: analyzer.Typer = localTyper
 
     /** The typer to start from, made when first needed if the transformer was given none. */
     protected def initialTyper(): analyzer.Typer = newRootLocalTyper(rootUnit)

@@ -19,7 +19,8 @@ import scala.reflect.internal.Mode._
 trait TypeAssigners { self: TypingTransformers =>
 
   /** Types trees synthesised after typer from their symbols' infos and their children's types, with no typing
-   *  context; any other shape goes to `fallbackTyper`, with a dev warning.
+   *  context; any other shape goes to `fallbackTyper`, with a dev warning. Methods are named after the `Typer`
+   *  methods they stand in for.
    */
   // A class with `global` in a field, not a trait: a dozen transformers extend it, and calls through an
   // interface would be itable dispatches at megamorphic call sites.
@@ -33,8 +34,8 @@ trait TypeAssigners { self: TypingTransformers =>
 
     private[this] var rootTyper: analyzer.Typer = null
 
-    /** A `Typer` for what the assigner cannot type, `why`: one in the unit's root context, made when first needed. */
-    protected def fallbackTyper(why: String): analyzer.Typer = {
+    /** A `Typer` for what the assigner cannot type: one in the unit's root context, made when first needed. */
+    protected def fallbackTyper: analyzer.Typer = {
       if (rootTyper eq null) rootTyper = newRootLocalTyper(currentUnit)
       rootTyper
     }
@@ -45,12 +46,10 @@ trait TypeAssigners { self: TypingTransformers =>
     /** Called on entering a tree, before looking at its type. */
     protected def enter(tree: Tree): Tree = tree
 
-    /** `Typer.adapt`, for the shapes the assigner types; after erasure, the identity. `funMode` is set for the
-     *  function of an application.
-     */
-    protected def adapt(tree: Tree, pt: Type, funMode: Boolean): Tree =
+    /** `Typer.adapt`, for the shapes the assigner types; after erasure, the identity. */
+    protected def adapt(tree: Tree, mode: Mode, pt: Type): Tree =
       if (phase.erasedTypes) tree
-      else if (funMode) skolemized(tree)
+      else if (mode.inFunMode) skolemized(tree)
       else tree.tpe match {
         case ct @ FoldableConstantType(value) if ct <:< pt =>
           tree match {
@@ -63,7 +62,7 @@ trait TypeAssigners { self: TypingTransformers =>
           val restpe1 =
             if (sym.isAccessor && sym.hasStableFlag && treeInfo.isExprSafeToInline(tree)) restpe
             else restpe.deconst
-          adapt(tree setType restpe1, pt, funMode)
+          adapt(tree setType restpe1, mode, pt)
         case _ => skolemized(tree)
       }
 
@@ -82,24 +81,25 @@ trait TypeAssigners { self: TypingTransformers =>
     /** Prepares a tree that `fallback` hands to `fallbackTyper`. */
     protected def beforeFallback(tree: Tree): Tree = tree
 
-    /** A tree shape the assigner does not know: type it with `fallbackTyper`. */
-    protected def fallback(tree: Tree, pt: Type, why: String): Tree = {
-      val localTyper = fallbackTyper(why)
-      devWarning(tree.pos, s"$phase: typing $why with ${localTyper.getClass.getSimpleName}")
-      localTyper.typed(beforeFallback(tree), pt)
+    /** `fallbackTyper`, with a dev warning that it types `what`. */
+    private def fallbackTyperFor(pos: Position, what: String): analyzer.Typer = {
+      val typer = fallbackTyper
+      devWarning(pos, s"$phase: typing $what with ${typer.getClass.getSimpleName}")
+      typer
     }
+
+    /** A tree shape the assigner does not know: type it with `fallbackTyper`. */
+    protected def fallback(tree: Tree, mode: Mode, pt: Type, why: String): Tree =
+      fallbackTyperFor(tree.pos, why).typed(beforeFallback(tree), mode, pt)
 
     /** `Typer.packedType`, asked of `fallbackTyper` only when the type may need packing. */
     private def packedType(tree: Tree, owner: Symbol): Type = {
       def mayPack(sym: Symbol) = (sym ne NoSymbol) &&
         (sym.hasTransOwner(owner) || sym.hasAllFlags(symtab.Flags.EXISTENTIAL | symtab.Flags.CAPTURED) || existentialsAndSkolems.isRawParameter(sym))
       if (tree.tpe.exists(t => t.isInstanceOf[AnnotatedType] || mayPack(t.typeSymbol) || mayPack(t.termSymbol)))
-        fallbackTyper("Function").packedType(tree, owner)
+        fallbackTyper.packedType(tree, owner)
       else tree.tpe
     }
-
-    /** The typer's mode for an expression, or for the qualifier of a selection. */
-    protected final def exprMode(qualMode: Boolean): Mode = if (qualMode) EXPRmode | QUALmode else EXPRmode
 
     /** The type of an if, match or try: `pt` if fully defined, else the (weak) lub of the branches, as in `Typer.typedIf`. */
     @inline private def branchesType(pt: Type, tpes: => List[Type]): Type =
@@ -109,66 +109,68 @@ trait TypeAssigners { self: TypingTransformers =>
         if (glbLubs.sameWeakLubAsLub(tpes1)) lub(tpes1) else glbLubs.weakLub(tpes1)
       }
 
-    /** Analogue of `Typer.typed`. */
-    def typed(tree: Tree, pt: Type): Tree = typedMode(tree, pt, qualMode = false, funMode = false)
-
-    protected final def typedQualifier(tree: Tree, pt: Type = WildcardType): Tree = typedMode(tree, pt, qualMode = true, funMode = false)
-
-    /** The function of an application. */
-    protected final def typedFun(tree: Tree): Tree = typedMode(tree, WildcardType, qualMode = false, funMode = true)
-
-    /** A tree with a type is not retyped. */
-    private def typedMode(tree: Tree, pt: Type, qualMode: Boolean, funMode: Boolean): Tree = {
+    /** Analogue of `Typer.typed`. A tree with a type is not retyped. */
+    def typed(tree: Tree, mode: Mode, pt: Type): Tree = {
       val tree0 = enter(tree)
-      val tree1 = if (tree0.tpe ne null) tree0 else typed1(tree0, pt, qualMode)
+      val tree1 = if (tree0.tpe ne null) tree0 else typed1(tree0, mode, pt)
       if (tree1.isEmpty) tree1
-      else if (!funMode && !phase.erasedTypes && tree1.tpe.isInstanceOf[OverloadedType])
+      else if (!mode.inFunMode && !phase.erasedTypes && tree1.tpe.isInstanceOf[OverloadedType])
         // An overloaded member selected by name and not applied, such as a name-based `isEmpty`:
         // `Typer.adapt` resolves it against `pt`.
-        fallback(tree1, pt, "overloaded-expr")
-      else adapt(tree1, pt, funMode)
+        fallback(tree1, mode, pt, "overloaded-expr")
+      else adapt(tree1, mode, pt)
     }
 
+    def typed(tree: Tree, pt: Type): Tree = typed(tree, EXPRmode, pt)
+    def typed(tree: Tree): Tree = typed(tree, EXPRmode, WildcardType)
+    def typedPos(pos: Position)(tree: Tree): Tree = typed(atPos(pos)(tree))
+
+    protected final def typedQualifier(tree: Tree, pt: Type): Tree = typed(tree, PolyQualifierModes, pt)
+    protected final def typedQualifier(tree: Tree): Tree = typedQualifier(tree, WildcardType)
+
+    /** The function of an application. */
+    protected final def typedOperator(tree: Tree): Tree = typed(tree, OperatorModes, WildcardType)
+
     /** Analogue of `Typer.typed1`. */
-    protected def typed1(tree: Tree, pt: Type, qualMode: Boolean): Tree = typedCore(tree, pt, qualMode)
+    protected def typed1(tree: Tree, mode: Mode, pt: Type): Tree = typedCore(tree, mode, pt)
 
     /** `Typer.stabilize`; after erasure, the identity, as in `Eraser`. */
-    private def stabilized(tree: Tree, pre: Type, qualMode: Boolean, pt: Type): Tree =
+    private def stabilize(tree: Tree, pre: Type, mode: Mode, pt: Type): Tree =
       if (phase.erasedTypes) tree
       else {
         val sym = tree.symbol
         // Without these, `stabilize` needs no `Typer`: it reports no error and resolves no overload.
-        val needsTyper = tree.isErrorTyped || sym.isOverloaded || !sym.isValue && !qualMode
-        analyzer.stabilize(tree, pre, exprMode(qualMode), pt, if (needsTyper) fallbackTyper("stabilize") else null)
+        val needsTyper = tree.isErrorTyped || sym.isOverloaded && !mode.inFunMode || !sym.isValue && !mode.inQualMode
+        analyzer.stabilize(tree, pre, mode, pt, if (needsTyper) fallbackTyper else null)
       }
 
     /** Analogue of `Typer.typed1` for the tree shapes that synthesised trees, and erased trees, have. */
-    protected def typedCore(tree: Tree, pt: Type, qualMode: Boolean): Tree = tree match {
+    protected def typedCore(tree: Tree, mode: Mode, pt: Type): Tree = tree match {
       case tree: Ident =>
         val sym = tree.symbol
-        if (sym == NoSymbol) return fallback(tree, pt, "Ident-nosym")
+        if (sym == NoSymbol) return fallback(tree, mode, pt, "Ident-nosym")
         val pre = if (sym.isTopLevel) sym.owner.thisType else NoPrefix
-        stabilized(tree setType pre.memberType(sym), pre, qualMode, pt)
+        stabilize(tree setType pre.memberType(sym), pre, mode, pt)
 
       case sel @ Select(qual, _) if isRootPackageRef(qual) =>
-        typedCore(rootSelection(sel), pt, qualMode)
+        typedCore(rootSelection(sel), mode, pt)
 
       case sel @ Select(qual, _) =>
-        typedSelect(sel, typedQualifier(qual), qualMode, pt)
+        typedSelect(sel, typedQualifier(qual), mode, pt)
 
       case Apply(blk @ Block(stats, expr), args) =>
         val ap1 = treeCopy.Apply(tree, expr, args).clearType().setPos(tree.pos.makeTransparent)
-        typedCore(treeCopy.Block(blk, stats, ap1).clearType(), pt, qualMode)
+        typedCore(treeCopy.Block(blk, stats, ap1).clearType(), mode, pt)
 
       case app @ Apply(fun, _) =>
-        typedApply(app, typedFun(fun), pt, qualMode)
+        typedApply(app, typedOperator(fun), mode, pt)
 
       case ta @ TypeApply(fun, _) =>
-        typedTypeApply(treeCopy.TypeApply(ta, typedFun(fun), ta.args), pt)
+        typedTypeApply(treeCopy.TypeApply(ta, typedOperator(fun), ta.args), mode, pt)
 
       case ReferenceToBoxed(ident) =>
         // Typer.typedReferenceToBoxed
-        val ident1 = typed1(ident, pt, qualMode)
+        val ident1 = typed1(ident, mode, pt)
         treeCopy.ReferenceToBoxed(tree, ident1.asInstanceOf[Ident]) setType capturedVariables.capturedVariableType(ident.symbol, erasedTypes = phase.erasedTypes)
 
       case Literal(value) =>
@@ -176,19 +178,19 @@ trait TypeAssigners { self: TypingTransformers =>
 
       case tree: This =>
         // Typer.typedThis
-        tree.symbol orElse fallbackTyper("This-nosym").qualifyingClass(tree, tree.qual, packageOK = false, immediate = true) match {
+        tree.symbol orElse fallbackTyper.qualifyingClass(tree, tree.qual, packageOK = false, immediate = true) match {
           case NoSymbol => tree setType ErrorType // reported by qualifyingClass
           case clazz =>
             tree setSymbol clazz setType clazz.thisType.underlying
-            if (analyzer.isStableContext(tree, exprMode(qualMode), pt)) tree setType clazz.thisType else tree
+            if (analyzer.isStableContext(tree, mode, pt)) tree setType clazz.thisType else tree
         }
 
       case sup: Super =>
-        typedSuper(sup)
+        typedSuper(sup, mode)
 
       case Typed(expr, tpt0) =>
         // A `TypeTree` comes typed; another type tree is typed here.
-        val tpt = if (tpt0.tpe eq null) typed(tpt0, WildcardType) else tpt0
+        val tpt = if (tpt0.tpe eq null) typed(tpt0) else tpt0
         val expr1 = typed(expr, tpt.tpe.deconst)
         treeCopy.Typed(tree, expr1, tpt) setType tpt.tpe
 
@@ -209,7 +211,7 @@ trait TypeAssigners { self: TypingTransformers =>
         }
 
       case Match(selector, cases) =>
-        val selector1 = typed(selector, WildcardType)
+        val selector1 = typed(selector)
         val selectorTp = selector1.tpe.widen
         val cases1 = typedCases(cases, selectorTp, pt)
         treeCopy.Match(tree, selector1, cases1) setType branchesType(pt, cases1.map(_.tpe))
@@ -224,16 +226,16 @@ trait TypeAssigners { self: TypingTransformers =>
         treeCopy.Throw(tree, typed(expr, ThrowableTpe)) setType NothingTpe
 
       case Return(expr) =>
-        if (enclMethodResult eq NoType) return fallback(tree, pt, "Return-noencl")
+        if (enclMethodResult eq NoType) return fallback(tree, mode, pt, "Return-noencl")
         treeCopy.Return(tree, typed(expr, enclMethodResult)) setType NothingTpe
 
       case New(tpt) =>
         tree setType tpt.tpe
 
       case Assign(lhs, rhs) =>
-        val lhs1 = typed(lhs, WildcardType)
+        val lhs1 = typed(lhs)
         val varsym = lhs1.symbol
-        if (varsym == null || treeInfo.mayBeVarGetter(varsym)) return fallback(treeCopy.Assign(tree, lhs1, rhs), pt, "Assign-setter")
+        if (varsym == null || treeInfo.mayBeVarGetter(varsym)) return fallback(treeCopy.Assign(tree, lhs1, rhs), mode, pt, "Assign-setter")
         treeCopy.Assign(tree, lhs1, typed(rhs, lhs1.tpe)) setType UnitTpe
 
       case ArrayValue(elemtpt, elems) =>
@@ -255,19 +257,19 @@ trait TypeAssigners { self: TypingTransformers =>
         val sym = vdef.symbol
         val rhs1 =
           if (rhs.isEmpty) rhs
-          else if (sym.hasDefault) return fallback(vdef, pt, "ValDef-default")
+          else if (sym.hasDefault) return fallback(vdef, mode, pt, "ValDef-default")
           else atOwner(vdef, sym)(typed(rhs, tpt.tpe))
         if (!phase.erasedTypes && !rhs1.isEmpty && !conforms(rhs1.tpe, tpt.tpe))
-          return fallback(treeCopy.ValDef(vdef, vdef.mods, vdef.name, tpt, rhs1), pt, "ValDef-nonconforming")
+          return fallback(treeCopy.ValDef(vdef, vdef.mods, vdef.name, tpt, rhs1), mode, pt, "ValDef-nonconforming")
         treeCopy.ValDef(vdef, vdef.mods, vdef.name, tpt, rhs1) setType NoType
 
       case ddef @ DefDef(_, _, tparams, vparamss, tpt, rhs) =>
         val meth = ddef.symbol
-        val vparamss1 = vparamss.mapConserve(_.mapConserve(vd => typed(vd, WildcardType).asInstanceOf[ValDef]))
+        val vparamss1 = vparamss.mapConserve(_.mapConserve(vd => typed(vd).asInstanceOf[ValDef]))
         val savedResult = enclMethodResult
         enclMethodResult = tpt.tpe
         val rhs1 = try atOwner(ddef, meth) {
-          if (ddef.name == nme.CONSTRUCTOR && !meth.hasStaticFlag) typed(rhs, WildcardType)
+          if (ddef.name == nme.CONSTRUCTOR && !meth.hasStaticFlag) typed(rhs)
           else typed(rhs, tpt.tpe)
         } finally enclMethodResult = savedResult
         treeCopy.DefDef(ddef, ddef.mods, ddef.name, tparams, vparamss1, tpt, rhs1) setType NoType
@@ -275,7 +277,7 @@ trait TypeAssigners { self: TypingTransformers =>
       case cdef @ ClassDef(_, _, tparams, impl) =>
         val savedResult = enclMethodResult
         enclMethodResult = NoType
-        val impl1 = try atOwner(cdef, cdef.symbol)(typed(impl, WildcardType)).asInstanceOf[Template]
+        val impl1 = try atOwner(cdef, cdef.symbol)(typed(impl)).asInstanceOf[Template]
         finally enclMethodResult = savedResult
         treeCopy.ClassDef(cdef, cdef.mods, cdef.name, tparams, impl1) setType NoType
 
@@ -283,8 +285,8 @@ trait TypeAssigners { self: TypingTransformers =>
         val clazz = currentOwner
         val body1 = atOwner(templ, clazz) {
           dropEmpty(body mapConserve { stat =>
-            if (stat.isDef) typed(stat, WildcardType)
-            else atOwner(stat, templ.symbol)(typed(stat, WildcardType))
+            if (stat.isDef) typed(stat)
+            else atOwner(stat, templ.symbol)(typed(stat))
           })
         }
         treeCopy.Template(templ, parents, noSelfType, body1) setType clazz.tpe_*
@@ -297,10 +299,10 @@ trait TypeAssigners { self: TypingTransformers =>
       case fun @ Function(vparams, body) if !phase.erasedTypes =>
         // Typer.typed1 and Typer.doTypedFunction past typer, for a function with no expected
         // function or SAM type, which would give its body an expected type.
-        if (pt ne WildcardType) return fallback(tree, pt, "Function-pt")
+        if (pt ne WildcardType) return fallback(tree, mode, pt, "Function-pt")
         if (fun.symbol == NoSymbol) fun.symbol = enclosingOwner.newAnonymousFunctionValue(fun.pos)
-        val vparams1 = vparams.mapConserve(vd => typed(vd, WildcardType).asInstanceOf[ValDef])
-        val body1 = atOwner(fun, fun.symbol)(typed(body, WildcardType))
+        val vparams1 = vparams.mapConserve(vd => typed(vd).asInstanceOf[ValDef])
+        val body1 = atOwner(fun, fun.symbol)(typed(body))
         val resTp = packedType(body1, fun.symbol).resultType.deconst match {
           case ct: ConstantType => ct.widen
           case tp => tp
@@ -309,7 +311,7 @@ trait TypeAssigners { self: TypingTransformers =>
         treeCopy.Function(fun, vparams1, body1) setType funTp
 
       case _ =>
-        fallback(tree, pt, "core-" + tree.getClass.getSimpleName)
+        fallback(tree, mode, pt, "core-" + tree.getClass.getSimpleName)
     }
 
     /** Is `qual`, the qualifier of a selection, `_root_`? */
@@ -322,13 +324,13 @@ trait TypeAssigners { self: TypingTransformers =>
     protected final def rootSelection(sel: Select): Ident = treeCopy.Ident(sel, sel.name).clearType()
 
     /** `sel` on its typed qualifier `qual1`: `Typer.typedSelect`. */
-    protected final def typedSelect(sel: Select, qual1: Tree, qualMode: Boolean, pt: Type): Tree = {
+    protected final def typedSelect(sel: Select, qual1: Tree, mode: Mode, pt: Type): Tree = {
       val sym = sel.symbol orElse qual1.tpe.member(sel.name)
-      if (sym == NoSymbol) return fallback(treeCopy.Select(sel, qual1, sel.name), pt, "Select-nosym")
+      if (sym == NoSymbol) return fallback(treeCopy.Select(sel, qual1, sel.name), mode, pt, "Select-nosym")
       // `qual1` is tested first: `alternatives` allocates a list for a non-overloaded symbol.
       if (qual1.symbol != null && qual1.symbol.hasPackageFlag && sym.alternatives.head.owner.isPackageObjectClass)
         // As `Typer.typedSelect`, select a package object's member from the package object.
-        return typedSelect(sel, typedQualifier(atPos(qual1.pos.focus)(Select(qual1, nme.PACKAGE))), qualMode, pt)
+        return typedSelect(sel, typedQualifier(atPos(qual1.pos.focus)(Select(qual1, nme.PACKAGE))), mode, pt)
       if (phase.erasedTypes && qual1.isInstanceOf[Super]) {
         // After erasure, `super` is typed as the member's owner or the `QualTypeSymAttachment` class (scala/bug#7936).
         val qualSym = sel.getAndRemoveAttachment[QualTypeSymAttachment] match {
@@ -340,27 +342,27 @@ trait TypeAssigners { self: TypingTransformers =>
       // An overloaded member, as `Typer.makeAccessible` types it, for `typedApply` to resolve.
       val owntype = if (sym.isOverloaded) OverloadedType(qual1.tpe, sym.alternatives) else qual1.tpe.memberType(sym)
       val sel1 = treeCopy.Select(sel, qual1, sel.name).setSymbol(sym).setType(owntype)
-      if (sym.isOverloaded) sel1 else stabilized(sel1, qual1.tpe, qualMode, pt)
+      if (sym.isOverloaded) sel1 else stabilize(sel1, qual1.tpe, mode, pt)
     }
 
     /** `app` with its typed function `fun1`: types the arguments against the parameter types. */
-    protected final def typedApply(app: Apply, fun1: Tree, pt: Type, qualMode: Boolean): Tree = {
+    protected final def typedApply(app: Apply, fun1: Tree, mode: Mode, pt: Type): Tree = {
       // Typer.normalTypedApply
       val fun2 = {
         val sym = fun1.symbol
-        if ((sym ne null) && sym.isMethod && sym.isStable) analyzer.stabilizeFun(fun1, exprMode(qualMode), pt)
+        if ((sym ne null) && sym.isMethod && sym.isStable) analyzer.stabilizeFun(fun1, mode, pt)
         else fun1
       }
-      def typedArgs = app.args.mapConserve(typed(_, WildcardType))
+      def typedArgs = app.args.mapConserve(typed(_))
       fun2.tpe match {
         case _ if treeInfo.isWildcardStarArgList(app.args) =>
-          fallback(treeCopy.Apply(app, fun2, app.args), pt, "Apply-star")
+          fallback(treeCopy.Apply(app, fun2, app.args), mode, pt, "Apply-star")
         case mt @ MethodType(params, _) if sameLength(params, app.args) =>
           val args1 = map2Conserve(app.args, params)((arg, param) => typed(arg, param.tpe))
           // Before erasure, an argument that does not conform needs the typer's conversions, or
           // its error (a translated match can call an extractor's members with the wrong types).
           if (!phase.erasedTypes && !args1.corresponds(params)((arg, param) => conforms(arg.tpe, param.tpe)))
-            return fallback(treeCopy.Apply(app, fun2, args1), pt, "Apply-nonconforming")
+            return fallback(treeCopy.Apply(app, fun2, args1), mode, pt, "Apply-nonconforming")
           // `resultType(actuals)` ignores the actuals when these hold: don't build their list.
           val restpe = if (mt.isTrivial || phase.erasedTypes) mt.resultType else mt.resultType(args1.map(_.tpe))
           treeCopy.Apply(app, fun2, args1) setType restpe
@@ -376,43 +378,43 @@ trait TypeAssigners { self: TypingTransformers =>
           alts.filter(matches) match {
             case alt :: Nil =>
               val fun3 = fun2.setSymbol(alt).setType(pre.memberType(alt))
-              typedApply(treeCopy.Apply(app, fun3, args1), fun3, pt, qualMode)
+              typedApply(treeCopy.Apply(app, fun3, args1), fun3, mode, pt)
             case _ =>
-              fallback(treeCopy.Apply(app, fun2, args1), pt, "Apply-overloaded")
+              fallback(treeCopy.Apply(app, fun2, args1), mode, pt, "Apply-overloaded")
           }
         case PolyType(tparams, MethodType(params, _)) if !phase.erasedTypes && sameLength(params, app.args) &&
             tparams.forall(tparam => params.exists(_.tpe.typeSymbolDirect == tparam)) =>
           // A method like `synchronized` whose type parameters are its parameters' types: instantiate them from the widened arguments.
           val args1 = typedArgs
           val targs = tparams.map(tparam => args1(params.indexWhere(_.tpe.typeSymbolDirect == tparam)).tpe.widen)
-          val fun3 = typedTypeApply(TypeApply(fun2, targs.map(TypeTree(_))).setPos(fun2.pos), pt)
-          typedApply(treeCopy.Apply(app, fun3, args1), fun3, pt, qualMode)
+          val fun3 = typedTypeApply(TypeApply(fun2, targs.map(TypeTree(_))).setPos(fun2.pos), OperatorModes, pt)
+          typedApply(treeCopy.Apply(app, fun3, args1), fun3, mode, pt)
         case _ =>
-          fallback(treeCopy.Apply(app, fun2, app.args), pt, "Apply-" + fun2.tpe.getClass.getSimpleName)
+          fallback(treeCopy.Apply(app, fun2, app.args), mode, pt, "Apply-" + fun2.tpe.getClass.getSimpleName)
       }
     }
 
     /** `gen.mkAttributedCast`, typed without a `Typer`. */
     protected final def typedSyntheticCast(tree: Tree, pt: Type): Tree = gen.mkCast(tree, pt) match {
       case app @ Apply(ta @ TypeApply(sel: Select, _), Nil) if sel.tpe ne null =>
-        typedApply(app, typedTypeApply(ta, WildcardType), WildcardType, qualMode = false)
+        typedApply(app, typedTypeApply(ta, OperatorModes, WildcardType), EXPRmode, WildcardType)
       case _ =>
         gen.mkAttributedCast(tree, pt) // another shape than `mkCast` builds after uncurry
     }
 
     /** `ta` with its typed function: instantiates the polymorphic type. */
-    protected final def typedTypeApply(ta: TypeApply, pt: Type): Tree = ta.fun.tpe match {
+    protected final def typedTypeApply(ta: TypeApply, mode: Mode, pt: Type): Tree = ta.fun.tpe match {
       case _ if ta.args.exists(_.tpe eq null) =>
         // A type argument other than a `TypeTree` (`preErase` leaves those untyped): the typer types it.
-        fallback(ta, pt, "TypeApply-untyped-arg")
+        fallback(ta, mode, pt, "TypeApply-untyped-arg")
       case PolyType(tparams, restpe) if tparams.nonEmpty && sameLength(tparams, ta.args) =>
         ta setType restpe.instantiateTypeParams(tparams, ta.args.map(_.tpe))
       case _ =>
-        fallback(ta, pt, "TypeApply-nonpoly")
+        fallback(ta, mode, pt, "TypeApply-nonpoly")
     }
 
-    private def typedSuper(tree: Super): Tree = {
-      val qual1 = typed(tree.qual, WildcardType)
+    private def typedSuper(tree: Super, mode: Mode): Tree = {
+      val qual1 = typed(tree.qual)
       val clazz = qual1 match {
         case This(_) => qual1.symbol
         case _ => qual1.tpe.typeSymbol
@@ -420,14 +422,14 @@ trait TypeAssigners { self: TypingTransformers =>
       val owntype =
         if (!tree.mix.isEmpty) clazz.tpe.parents.find(_.typeSymbol.name == tree.mix) match {
           case Some(parent) => parent
-          case None => return fallback(tree, WildcardType, "Super-mix")
+          case None => return fallback(tree, mode, WildcardType, "Super-mix")
         }
         else intersectionType(clazz.info.parents)
       treeCopy.Super(tree, qual1, tree.mix) setType SuperType(clazz.thisType, owntype)
     }
 
     private def typedStats(stats: List[Tree]): List[Tree] =
-      dropEmpty(stats mapConserve (stat => typed(stat, WildcardType)))
+      dropEmpty(stats mapConserve (stat => typed(stat)))
 
     /** Without the `EmptyTree`s that erasure leaves for the type definitions it removes. */
     private def dropEmpty(stats: List[Tree]): List[Tree] =
@@ -456,9 +458,7 @@ trait TypeAssigners { self: TypingTransformers =>
           pat.symbol.setInfo(body1.tpe)
           treeCopy.Bind(pat, name, body1) setType body1.tpe
         case _ =>
-          val localTyper = fallbackTyper("pattern")
-          devWarning(pat.pos, s"$phase: typing pattern ${pat.getClass.getSimpleName} with ${localTyper.getClass.getSimpleName}")
-          localTyper.typedPattern(beforeFallback(pat), pt)
+          fallbackTyperFor(pat.pos, "pattern " + pat.getClass.getSimpleName).typedPattern(beforeFallback(pat), pt)
       }
     }
   }
