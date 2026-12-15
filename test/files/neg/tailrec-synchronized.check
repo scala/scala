@@ -1,0 +1,4 @@
+tailrec-synchronized.scala:4: error: could not optimize @tailrec annotated method other: it is synchronized and the recursive call is on a different instance
+  @tailrec def other(o: C, n: Int): Int = synchronized { if (n == 0) 0 else o.other(o, n - 1) }
+                                                                              ^
+1 error

@@ -15,7 +15,7 @@ package tools.nsc
 package transform
 
 import symtab.Flags
-import Flags.SYNTHETIC
+import Flags.{SYNCHRONIZED, SYNTHETIC}
 import scala.annotation._
 import scala.collection.mutable.ListBuffer
 import scala.util.chaining._
@@ -224,6 +224,7 @@ abstract class TailCalls extends Transform {
         }
         def receiverIsSame    = ctx.enclosingType.widen =:= receiver.tpe.widen
         def receiverIsSuper   = ctx.enclosingType.widen <:< receiver.tpe.widen
+        def receiverIsThis    = receiver match { case This(_) => true; case _ => false }
         def isRecursiveCall   = (ctx.method eq fun.symbol) && ctx.tailPos
         def transformedArgs   = if (transformArgs) noTailTransforms(args) else args
         def matchesTypeArgs   = (ctx.tparams corresponds targs)((p, a) => !isSpecialized(p) || p == a.tpe.typeSymbol)
@@ -264,6 +265,10 @@ abstract class TailCalls extends Transform {
         else if (!matchesTypeArgs)      failHere("it is called recursively with different specialized type arguments")
         else if (receiver == EmptyTree) rewriteTailCall(This(currentClass))
         else if (!receiverIsSame)       failHere("it changes type of 'this' on a polymorphic recursive call")
+        // UnCurry has turned a body of `this.synchronized { ... }` into the SYNCHRONIZED flag, so the monitor is
+        // that of the instance on which the method was entered. A jump with a new `this` would not lock its monitor.
+        else if (ctx.method.hasFlag(SYNCHRONIZED) && !receiverIsThis)
+                                        failHere("it is synchronized and the recursive call is on a different instance")
         else                            rewriteTailCall(receiver)
       }
       
