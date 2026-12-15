@@ -121,6 +121,142 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
   private final val typerFreshNameCreators = perRunCaches.newAnyRefMap[Symbol, FreshNameCreator]()
   def freshNameCreatorFor(context: Context) = typerFreshNameCreators.getOrElseUpdate(context.outermostContextAtCurrentPos.enclClassOrMethod.owner, new FreshNameCreator)
 
+  /** Does the context of tree `tree` require a stable type? Needs no typer. */
+  private[nsc] def isStableContext(tree: Tree, mode: Mode, pt: Type) = {
+    def ptSym = pt.typeSymbol
+    def expectsStable = (
+         pt.isStable
+      || mode.inQualMode && !tree.symbol.isConstant
+      || !(tree.tpe <:< pt) && (ptSym.isAbstractType && pt.lowerBound.isStable || ptSym.isRefinementClass)
+    )
+    def isNarrowable(tpe: Type): Boolean = unwrapWrapperTypes(tpe) match {
+      case TypeRef(_, _, _) | RefinedType(_, _) => true
+      case tpe                                  => !isConstantType(tpe) && !phase.erasedTypes
+    }
+    (    isNarrowable(tree.tpe)
+      && mode.typingExprNotLhs
+      && expectsStable
+    )
+  }
+
+  /** Post-process an identifier or selection node, performing the following:
+   *  1. Check that non-function pattern expressions are stable (ignoring volatility concerns -- scala/bug#6815)
+   *       (and narrow the type of modules: a module reference in a pattern has type Foo.type, not "object Foo")
+   *  2. Check that packages and static modules are not used as values
+   *  3. Turn tree type into stable type if possible and required by context.
+   *  4. Give getClass calls a more precise type based on the type of the target of the call.
+   *
+   *  `typer` is read only to report an error or resolve an overloaded symbol: it may be `null` if neither can happen.
+   */
+  private[nsc] def stabilize(tree: Tree, pre: Type, mode: Mode, pt: Type, typer: Typer): Tree = {
+
+    val sym = {
+      // inferExprAlternative side-effects the tree's symbol.
+      if (tree.symbol.isOverloaded && !mode.inFunMode)
+        typer.infer.inferExprAlternative(tree, pt)
+      tree.symbol
+    }
+    val isStableIdPattern = mode.typingPatternNotConstructor && tree.isTerm
+    def isModuleTypedExpr = (
+         treeInfo.admitsTypeSelection(tree)
+      && (isStableContext(tree, mode, pt) || sym.isModuleNotMethod)
+    )
+    def isStableValueRequired = (
+         isStableIdPattern
+      || mode.in(all = EXPRmode, none = QUALmode) && !phase.erasedTypes
+    )
+    // To fully benefit from special casing the return type of
+    // getClass, we have to catch it immediately so expressions like
+    // x.getClass().newInstance() are typed with the type of x.
+    // For non-public classes, this aligns with Scala 3 under -Xsource:3: a private class
+    // can then escape into the inferred type of a non-private member (neg/t12974-escape).
+    def isGetClassCall = isGetClass(sym) && (pre.typeSymbol.isPublic || currentRun.isScala3)
+
+    if (tree.isErrorTyped)
+      tree
+    else if (!sym.isValue && isStableValueRequired) // (2)
+      typer.TyperErrorGen.NotAValueError(tree, sym)
+    else if (isStableIdPattern)                     // (1)
+      if (!treeInfo.isStableIdentifierPattern(tree)) typer.TyperErrorGen.UnstableTreeError(tree)
+      else if (sym.isModuleNotMethod) tree.setType(singleType(pre, sym))
+      else tree
+    else if (isModuleTypedExpr)                     // (3)
+      tree.setType(singleType(pre, sym))
+    else if (isGetClassCall)                        // (4)
+      tree.setType(MethodType(Nil, getClassReturnType(pre)))
+    else
+      tree
+  }
+
+  /** A stable nullary method reference gets the singleton type of its result where the context requires it. */
+  private[nsc] def stabilizeFun(tree: Tree, mode: Mode, pt: Type): Tree = {
+    val sym = tree.symbol
+    val pre = tree match {
+      case Select(qual, _) => qual.tpe
+      case _               => NoPrefix
+    }
+    def stabilizable = (
+         pre.isStable
+      && sym.tpe.params.isEmpty
+      && (isStableContext(tree, mode, pt) || sym.isModule)
+    )
+    tree.tpe match {
+      case MethodType(_, _) if stabilizable => tree setType MethodType(Nil, singleType(pre, sym)) // TODO: should this be a NullaryMethodType?
+      case _                                => tree
+    }
+  }
+
+  /** Typers for the trees and owners a transformer has entered, each made only when `typer` is read. Save and
+   *  restore `depth` around each step of the traversal.
+   */
+  final class TyperStack(root: Typer) {
+    private[this] var trees     = new Array[Tree](16)
+    private[this] var owners    = new Array[Symbol](16)
+    private[this] var fromRoot  = new Array[Boolean](16)
+    private[this] var typers    = new Array[Typer](16)
+    private[this] var depth0    = 0
+    private[this] var made      = 0
+
+    /** Enters `tree` and `owner`, with a typer made on the enclosing level's. */
+    def enter(tree: Tree, owner: Symbol): Unit = push(tree, owner, isRoot = false)
+    /** Enters `tree` and `owner`, with a typer made on `root`, not on the enclosing level's. */
+    def enterFromRoot(tree: Tree, owner: Symbol): Unit = push(tree, owner, isRoot = true)
+
+    private def push(tree: Tree, owner: Symbol, isRoot: Boolean): Unit = {
+      val i = depth0
+      if (i == trees.length) {
+        trees = java.util.Arrays.copyOf(trees, i * 2)
+        owners = java.util.Arrays.copyOf(owners, i * 2)
+        fromRoot = java.util.Arrays.copyOf(fromRoot, i * 2)
+        typers = java.util.Arrays.copyOf(typers, i * 2)
+      }
+      trees(i) = tree
+      owners(i) = owner
+      fromRoot(i) = isRoot
+      depth0 = i + 1
+    }
+
+    def depth: Int = depth0
+    /** Leaves the levels above `d`. */
+    def depth_=(d: Int): Unit = {
+      var i = d
+      while (i < depth0) { trees(i) = null; owners(i) = null; typers(i) = null; i += 1 }
+      depth0 = d
+      if (made > d) made = d
+    }
+
+    /** The typer for the innermost level entered, made now if it was not. */
+    def typer: Typer = {
+      while (made < depth0) {
+        val i = made
+        val base = if (i == 0 || fromRoot(i)) root else typers(i - 1)
+        typers(i) = base.atOwner(trees(i), owners(i))
+        made = i + 1
+      }
+      if (depth0 == 0) root else typers(depth0 - 1)
+    }
+  }
+
   abstract class Typer(context0: Context) extends TyperDiagnostics with Adaptation with Tag with PatternTyper with TyperContextErrors {
     private def unit = context.unit
     import typeDebug.ptTree
@@ -461,25 +597,6 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
       }
     }
 
-    /** Does the context of tree `tree` require a stable type?
-     */
-    private def isStableContext(tree: Tree, mode: Mode, pt: Type) = {
-      def ptSym = pt.typeSymbol
-      def expectsStable = (
-           pt.isStable
-        || mode.inQualMode && !tree.symbol.isConstant
-        || !(tree.tpe <:< pt) && (ptSym.isAbstractType && pt.lowerBound.isStable || ptSym.isRefinementClass)
-      )
-      def isNarrowable(tpe: Type): Boolean = unwrapWrapperTypes(tpe) match {
-        case TypeRef(_, _, _) | RefinedType(_, _) => true
-        case tpe                                  => !isConstantType(tpe) && !phase.erasedTypes
-      }
-      (    isNarrowable(tree.tpe)
-        && mode.typingExprNotLhs
-        && expectsStable
-      )
-    }
-
     /** Make symbol accessible. This means:
      *  If symbol refers to package object, insert `.package` as second to last selector.
      *  (exception for some symbols in scala package which are dealiased immediately)
@@ -515,69 +632,10 @@ trait Typers extends Adaptations with Tags with TypersTracking with PatternTyper
         checkAccessible(tree, sym, pre, site, unit.isJava)
       }
 
-    /** Post-process an identifier or selection node, performing the following:
-     *  1. Check that non-function pattern expressions are stable (ignoring volatility concerns -- scala/bug#6815)
-     *       (and narrow the type of modules: a module reference in a pattern has type Foo.type, not "object Foo")
-     *  2. Check that packages and static modules are not used as values
-     *  3. Turn tree type into stable type if possible and required by context.
-     *  4. Give getClass calls a more precise type based on the type of the target of the call.
-     */
-    protected def stabilize(tree: Tree, pre: Type, mode: Mode, pt: Type): Tree = {
+    /** `analyzer.stabilize`, with this typer for errors and overloads. */
+    protected def stabilize(tree: Tree, pre: Type, mode: Mode, pt: Type): Tree = Typers.this.stabilize(tree, pre, mode, pt, this)
 
-      val sym = {
-        // inferExprAlternative side-effects the tree's symbol.
-        if (tree.symbol.isOverloaded && !mode.inFunMode)
-          inferExprAlternative(tree, pt)
-        tree.symbol
-      }
-      val isStableIdPattern = mode.typingPatternNotConstructor && tree.isTerm
-      def isModuleTypedExpr = (
-           treeInfo.admitsTypeSelection(tree)
-        && (isStableContext(tree, mode, pt) || sym.isModuleNotMethod)
-      )
-      def isStableValueRequired = (
-           isStableIdPattern
-        || mode.in(all = EXPRmode, none = QUALmode) && !phase.erasedTypes
-      )
-      // To fully benefit from special casing the return type of
-      // getClass, we have to catch it immediately so expressions like
-      // x.getClass().newInstance() are typed with the type of x.
-      // For non-public classes, this aligns with Scala 3 under -Xsource:3: a private class
-      // can then escape into the inferred type of a non-private member (neg/t12974-escape).
-      def isGetClassCall = isGetClass(sym) && (pre.typeSymbol.isPublic || currentRun.isScala3)
-
-      if (tree.isErrorTyped)
-        tree
-      else if (!sym.isValue && isStableValueRequired) // (2)
-        NotAValueError(tree, sym)
-      else if (isStableIdPattern)                     // (1)
-        if (!treeInfo.isStableIdentifierPattern(tree)) UnstableTreeError(tree)
-        else if (sym.isModuleNotMethod) tree.setType(singleType(pre, sym))
-        else tree
-      else if (isModuleTypedExpr)                     // (3)
-        tree.setType(singleType(pre, sym))
-      else if (isGetClassCall)                        // (4)
-        tree.setType(MethodType(Nil, getClassReturnType(pre)))
-      else
-        tree
-    }
-
-    def stabilizeFun(tree: Tree, mode: Mode, pt: Type): Tree = {
-      val sym = tree.symbol
-      val pre = tree match {
-        case Select(qual, _) => qual.tpe
-        case _               => NoPrefix
-      }
-      def stabilizable = (
-           pre.isStable
-        && sym.tpe.params.isEmpty
-        && (isStableContext(tree, mode, pt) || sym.isModule)
-      )
-      tree.tpe match {
-        case MethodType(_, _) if stabilizable => tree setType MethodType(Nil, singleType(pre, sym)) // TODO: should this be a NullaryMethodType?
-        case _                                => tree
-      }
-    }
+    def stabilizeFun(tree: Tree, mode: Mode, pt: Type): Tree = Typers.this.stabilizeFun(tree, mode, pt)
 
     @deprecated("Use the overload accepting a Type.", "2.12.9")
     def member(qual: Tree, name: Name): Symbol = member(qual.tpe, name)
