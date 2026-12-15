@@ -160,9 +160,10 @@ Any numeric value type ´T´ supports the following methods.
     (`<=`), greater-than-or-equals (`>=`), which each exist in 7
     overloaded alternatives. Each alternative takes a parameter of some
     numeric value type. Its result type is type `Boolean`. The
-    operation is evaluated by converting the receiver and its argument to
-    their operation type and performing the given comparison operation of
-    that type.
+    operation compares the exact numeric values of the receiver and its
+    argument, following the IEEE 754 rules for NaN and signed zeros.
+    Unlike converting to the operation type, this does not round an
+    integer that has no exact `Float` or `Double` representation.
   * Arithmetic methods addition (`+`), subtraction (`-`),
     multiplication (`*`), division (`/`), and remainder
     (`%`), which each exist in 7 overloaded alternatives. Each

@@ -234,13 +234,40 @@ abstract class ConstantFolder {
     case _       => null
   }
 
-  private def foldBinop(op: Name, x: Constant, y: Constant): Constant = {
+  private def isComparison(op: Name) =
+    op == nme.EQ || op == nme.NE || op == nme.LT || op == nme.GT || op == nme.LE || op == nme.GE
+
+  /** Compares an integer with a floating point value by their exact values, like the backend does. */
+  private def foldIntegralFloatingComparison(op: Name, x: Constant, y: Constant): Constant = {
+    def isIntegral(c: Constant) = c.tag >= ByteTag && c.tag <= LongTag
+    val (integral, floating, sign) = if (isIntegral(x)) (x, y, 1) else (y, x, -1)
+    val d = floating.doubleValue
+    if (d.isNaN) Constant(op == nme.NE)
+    else {
+      val c = sign * (
+        if (d.isInfinite) -math.signum(d).toInt
+        else java.math.BigDecimal.valueOf(integral.longValue).compareTo(new java.math.BigDecimal(d)))
+      Constant(op match {
+        case nme.EQ => c == 0
+        case nme.NE => c != 0
+        case nme.LT => c < 0
+        case nme.GT => c > 0
+        case nme.LE => c <= 0
+        case _      => c >= 0
+      })
+    }
+  }
+
+  /** With `javaRules`, a comparison of an integer with a floating point value rounds the integer like Java. */
+  private def foldBinop(op: Name, x: Constant, y: Constant, javaRules: Boolean): Constant = {
     val optag =
       if (x.tag == y.tag) x.tag
       else if (x.isNumeric && y.isNumeric) math.max(x.tag, y.tag)
       else NoTag
 
-    optag match {
+    if (!javaRules && (optag == FloatTag || optag == DoubleTag) && (x.tag < FloatTag || y.tag < FloatTag) && isComparison(op))
+      foldIntegralFloatingComparison(op, x, y)
+    else optag match {
       case BooleanTag                               => foldBooleanOp(op, x, y)
       case ByteTag | ShortTag | CharTag | IntTag    => foldSubrangeOp(op, x, y)
       case LongTag                                  => foldLongOp(op, x, y)
@@ -251,13 +278,13 @@ abstract class ConstantFolder {
     }
   }
   /** Folds a binary operation as the JVM evaluates it: integer overflow wraps around silently.
-   *  Division by zero throws an `ArithmeticException`.
+   *  Division by zero throws an `ArithmeticException`. Comparisons round like Java's.
    */
   private[nsc] def foldBinopUnchecked(op: Name, x: Constant, y: Constant): Constant =
-    try foldBinop(op, x, y)
+    try foldBinop(op, x, y, javaRules = true)
     catch { case e: ConstFoldException => Constant(e.value) }
   private def safelyFoldBinop(tree: Tree, site: Symbol)(op: Name, x: Constant, y: Constant): Constant =
-    try foldBinop(op, x, y)
+    try foldBinop(op, x, y, javaRules = false)
     catch {
       case e: ConstFoldException =>
         if (settings.warnConstant)

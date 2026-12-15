@@ -1456,11 +1456,62 @@ abstract class BCodeBodyBuilder extends BCodeSkelBuilder {
           genLoad(nonNullSide, ObjectRef)
           genCZJUMP(success, failure, op, ObjectRef, targetIfNoJump)
         } else {
-          val tk = tpeTK(l).maxType(tpeTK(r))
-          genLoad(l, tk)
-          genLoad(r, tk)
-          genCJUMP(success, failure, op, tk, targetIfNoJump)
+          val ltk = tpeTK(l)
+          val rtk = tpeTK(r)
+          def isFloating(tk: BType) = tk == FLOAT || tk == DOUBLE
+          if (ltk == LONG && isFloating(rtk)) genLongFloatingComparison(l, r, op, longOnLeft = true)
+          else if (isFloating(ltk) && rtk == LONG) genLongFloatingComparison(l, r, op, longOnLeft = false)
+          else {
+            // Comparing in `Float` would round `Int` values beyond 2^24, `Double` holds both exactly.
+            val tk =
+              if (ltk == INT && rtk == FLOAT || ltk == FLOAT && rtk == INT) DOUBLE
+              else ltk.maxType(rtk)
+            genLoad(l, tk)
+            genLoad(r, tk)
+            genCJUMP(success, failure, op, tk, targetIfNoJump)
+          }
         }
+      }
+
+      /* No primitive type holds every `Long` and `Double` exactly, so the comparison is exact
+       * only after checking the `Double` comparison against the `Long` one. Mirrors
+       * `BoxesRunTime.compareLongDouble`, inlined so compiled code doesn't need a newer library.
+       */
+      def genLongFloatingComparison(l: Tree, r: Tree, op: TestOp, longOnLeft: Boolean): Unit = {
+        val longVal = locals.makeLocal(LONG, "long")
+        val doubleVal = locals.makeLocal(DOUBLE, "double")
+        if (longOnLeft) {
+          genLoad(l, LONG); genLoad(r, DOUBLE)
+          locals.store(doubleVal); locals.store(longVal)
+        } else {
+          genLoad(l, DOUBLE); genLoad(r, LONG)
+          locals.store(longVal); locals.store(doubleVal)
+        }
+        val longOp = if (longOnLeft) op else op.swap
+        val done, exact = new asm.Label
+        // With a NaN operand, choose the cmp variant whose result makes `longOp` fail
+        val dcmp = if (longOp == TestOp.LT || longOp == TestOp.LE) asm.Opcodes.DCMPG else asm.Opcodes.DCMPL
+        locals.load(longVal)
+        bc.emitT2T(LONG, DOUBLE)
+        locals.load(doubleVal)
+        emit(dcmp)
+        emit(asm.Opcodes.DUP)
+        bc.emitIF(TestOp.NE, done)
+        // The rounded `Long` equals the `Double`, so the `Double` is an integer in [-2^63, 2^63]
+        emit(asm.Opcodes.POP)
+        locals.load(doubleVal)
+        bc.dconst(9.223372036854775807e18) // 2^63
+        emit(asm.Opcodes.DCMPL)
+        bc.emitIF(TestOp.LT, exact)
+        bc.iconst(-1)
+        bc.goTo(done)
+        markProgramPoint(exact)
+        locals.load(longVal)
+        locals.load(doubleVal)
+        bc.emitT2T(DOUBLE, LONG)
+        emit(asm.Opcodes.LCMP)
+        markProgramPoint(done)
+        genCZJUMP(success, failure, longOp, INT, targetIfNoJump)
       }
 
       def loadAndTestBoolean() = {
