@@ -153,8 +153,10 @@ public final class BoxesRunTime
         case LONG:
             return xn.longValue() == yn.longValue();
         case FLOAT:
-            return xn.floatValue() == yn.floatValue();
         case DOUBLE:
+            if (xcode == LONG || ycode == LONG)
+                return compareFloating(xn, xcode, yn, ycode) == 0;
+            // Every value of the remaining types is exact in a `Double`
             return xn.doubleValue() == yn.doubleValue();
         default:
             if ((yn instanceof ScalaNumber) && !(xn instanceof ScalaNumber))
@@ -222,6 +224,38 @@ public final class BoxesRunTime
         return ((java.lang.Character) arg1).charValue();
       else
         return ((java.lang.Number) arg1).doubleValue();
+    }
+
+    private static final int UNORDERED = 2;
+
+    /** Compares two boxed numbers by their exact values, at least one of them a `Float` or `Double`.
+     *  Returns -1, 0, 1, or `UNORDERED` if one of them is NaN.
+     */
+    private static int compareFloating(Object arg1, int code1, Object arg2, int code2) {
+        if (code1 == LONG)
+            return compareLongDouble(((java.lang.Number) arg1).longValue(), unboxCharOrDouble(arg2, code2));
+        if (code2 == LONG) {
+            int c = compareLongDouble(((java.lang.Number) arg2).longValue(), unboxCharOrDouble(arg1, code1));
+            return (c == UNORDERED) ? c : -c;
+        }
+        // Every value of the remaining types is exact in a `Double`
+        double val1 = unboxCharOrDouble(arg1, code1);
+        double val2 = unboxCharOrDouble(arg2, code2);
+        if (val1 < val2) return -1;
+        if (val1 > val2) return 1;
+        if (val1 == val2) return 0;
+        return UNORDERED;
+    }
+
+    /** Compares `l` and `d` by their exact values. */
+    private static int compareLongDouble(long l, double d) {
+        if (Double.isNaN(d)) return UNORDERED;
+        double ld = (double) l;
+        if (ld < d) return -1;
+        if (ld > d) return 1;
+        // Rounding `l` gave `d`, so `d` is an integer in [-2^63, 2^63] and only 2^63 overflows `(long) d`
+        if (d >= 0x1p63) return -1;
+        return Long.compare(l, (long) d);
     }
 
 /* OPERATORS ... OPERATORS ... OPERATORS ... OPERATORS ... OPERATORS ... OPERATORS ... OPERATORS ... OPERATORS */
@@ -567,15 +601,9 @@ public final class BoxesRunTime
             long val2 = unboxCharOrLong(arg2, code2);
             return boxToBoolean(val1 < val2);
         }
-        if (maxcode <= FLOAT) {
-            float val1 = unboxCharOrFloat(arg1, code1);
-            float val2 = unboxCharOrFloat(arg2, code2);
-            return boxToBoolean(val1 < val2);
-        }
         if (maxcode <= DOUBLE) {
-            double val1 = unboxCharOrDouble(arg1, code1);
-            double val2 = unboxCharOrDouble(arg2, code2);
-            return boxToBoolean(val1 < val2);
+            int c = compareFloating(arg1, code1, arg2, code2);
+            return boxToBoolean(c == -1);
         }
         throw new NoSuchMethodException();
     }
@@ -594,15 +622,9 @@ public final class BoxesRunTime
             long val2 = unboxCharOrLong(arg2, code2);
             return boxToBoolean(val1 <= val2);
         }
-        if (maxcode <= FLOAT) {
-            float val1 = unboxCharOrFloat(arg1, code1);
-            float val2 = unboxCharOrFloat(arg2, code2);
-            return boxToBoolean(val1 <= val2);
-        }
         if (maxcode <= DOUBLE) {
-            double val1 = unboxCharOrDouble(arg1, code1);
-            double val2 = unboxCharOrDouble(arg2, code2);
-            return boxToBoolean(val1 <= val2);
+            int c = compareFloating(arg1, code1, arg2, code2);
+            return boxToBoolean(c == -1 || c == 0);
         }
         throw new NoSuchMethodException();
     }
@@ -621,15 +643,9 @@ public final class BoxesRunTime
             long val2 = unboxCharOrLong(arg2, code2);
             return boxToBoolean(val1 >= val2);
         }
-        if (maxcode <= FLOAT) {
-            float val1 = unboxCharOrFloat(arg1, code1);
-            float val2 = unboxCharOrFloat(arg2, code2);
-            return boxToBoolean(val1 >= val2);
-        }
         if (maxcode <= DOUBLE) {
-            double val1 = unboxCharOrDouble(arg1, code1);
-            double val2 = unboxCharOrDouble(arg2, code2);
-            return boxToBoolean(val1 >= val2);
+            int c = compareFloating(arg1, code1, arg2, code2);
+            return boxToBoolean(c == 0 || c == 1);
         }
         throw new NoSuchMethodException();
     }
@@ -648,15 +664,9 @@ public final class BoxesRunTime
             long val2 = unboxCharOrLong(arg2, code2);
             return boxToBoolean(val1 > val2);
         }
-        if (maxcode <= FLOAT) {
-            float val1 = unboxCharOrFloat(arg1, code1);
-            float val2 = unboxCharOrFloat(arg2, code2);
-            return boxToBoolean(val1 > val2);
-        }
         if (maxcode <= DOUBLE) {
-            double val1 = unboxCharOrDouble(arg1, code1);
-            double val2 = unboxCharOrDouble(arg2, code2);
-            return boxToBoolean(val1 > val2);
+            int c = compareFloating(arg1, code1, arg2, code2);
+            return boxToBoolean(c == 1);
         }
         throw new NoSuchMethodException();
     }
