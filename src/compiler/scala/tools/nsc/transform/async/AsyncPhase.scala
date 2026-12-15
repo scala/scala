@@ -13,6 +13,7 @@
 package scala.tools.nsc.transform.async
 
 import scala.collection.mutable
+import scala.reflect.internal.Flags.{LIFTED, SYNTHETIC}
 import scala.tools.nsc.transform.{Transform, TypingTransformers}
 import scala.reflect.internal.util.{NoSourceFile, ReplBatchSourceFile, SourceFile}
 
@@ -33,6 +34,86 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
 
   // Optimization: avoid the transform altogether if there are no async blocks in a unit.
   private val sourceFilesToTransform = perRunCaches.newSet[SourceFile]()
+
+  private def shouldTransform(unit: CompilationUnit): Boolean =
+    // NoSourceFile can happen for, e.g., toolbox compilation; overestimate by always transforming them. See test/async/jvm/toolbox.scala
+    unit.source == NoSourceFile || sourceFilesToTransform(unit.source) || (unit.source match {
+      // scala/bug#13050, see also `PerRunReporting.repSrc`
+      case r: ReplBatchSourceFile => sourceFilesToTransform(r.parserSource)
+      case _ => false
+    })
+
+  private def asyncBodyOf(dd: DefDef): Tree = (dd.rhs: @unchecked) match {
+    case Block(Apply(_, body :: Nil) :: Nil, Literal(Constant(()))) => body
+  }
+
+  private def newTransformState(dd: DefDef, attachment: AsyncAttachment, typingTransformer: TypingTransformer): AsyncTransformState = {
+    // A method that is passed its state machine, rather than being a member of it, was local and has been lifted.
+    // Lambdalift appended the locals that it refers to to its parameters, so drop those.
+    val params = dd.vparamss.head.take(enteringPhase(currentRun.lambdaliftPhase)(dd.symbol.info.params.length)).map(_.symbol)
+    val selfSym = if (dd.symbol.hasFlag(LIFTED)) params.head else NoSymbol
+    val trSym = params.last
+    new AsyncTransformState(
+      attachment.awaitSymbol,
+      attachment.postAnfTransform,
+      attachment.stateDiagram,
+      attachment.allowExceptionsToPropagate,
+      typingTransformer,
+      selfSym,
+      trSym,
+      asyncBodyOf(dd).tpe,
+      asyncNames)
+  }
+
+  private def isDeferredAwait(tree: Tree): Boolean = tree.symbol != null && awaits.contains(tree.symbol)
+
+  private var pendingErrors: mutable.ListBuffer[(Position, String)] = null
+
+  def reportAsyncError(pos: Position, msg: String): Unit =
+    if (pendingErrors == null) global.reporter.error(pos, msg) else pendingErrors += ((pos, msg))
+
+  private def nakedAwaitMessage(sym: Symbol): String =
+    sym.compileTimeOnlyMessage.getOrElse(s"`${sym.decodedName}` must be enclosed in an `async` block").stripPrefix(compileTimeOnlyPrefix)
+
+  /** Reports the awaits that are left after the transform. Lambdalift has made everything nested in an async block a
+   *  member of the state machine class, so an await in such a member was nested in the block. Any other was outside
+   *  an async block that uses it.
+   */
+  private def reportRemainingAwaits(unit: CompilationUnit, stateMachineClasses: collection.Set[Symbol], asyncMethods: collection.Set[Symbol]): Unit = {
+    // The outermost definition nested in an async block that encloses `owner`, or NoSymbol
+    def nestedDefinition(owner: Symbol): Symbol = owner.ownerChain.find(s => stateMachineClasses(s.owner)) match {
+      case Some(member) if !asyncMethods(member) =>
+        var outermost = member
+        while (outermost.originalOwner.owner == outermost.owner && !asyncMethods(outermost.originalOwner))
+          outermost = outermost.originalOwner
+        outermost
+      case _ => NoSymbol
+    }
+    def kind(sym: Symbol): String =
+      if (sym.isModuleClass) "nested object"
+      else if (sym.isTrait) "nested trait"
+      else if (sym.isAnonymousFunction) "nested function"
+      else if (sym.isClass) "nested class"
+      else if (sym.name.containsName(nme.LAZY_SLOW_SUFFIX)) "lazy val initializer"
+      else if (sym.isArtifact && sym.name.startsWith(nme.LIFTED_TREE)) "try/catch"
+      else "nested method"
+    object traverser extends Traverser {
+      override def traverse(tree: Tree): Unit = {
+        tree match {
+          case rt: RefTree if isDeferredAwait(rt) =>
+            val nested = nestedDefinition(currentOwner)
+            val msg =
+              if (nested == NoSymbol) nakedAwaitMessage(rt.symbol)
+              else s"${rt.symbol.decodedName} must not be used under a ${kind(nested)}."
+            reportAsyncError(rt.pos, msg)
+          case _ =>
+        }
+        super.traverse(tree)
+      }
+    }
+    traverser.traverse(unit.body)
+  }
+
   private val awaits: mutable.Set[Symbol] = perRunCaches.newSet[Symbol]()
 
   /**
@@ -77,24 +158,16 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
   final class AsyncTransformer(unit: CompilationUnit) extends TypingTransformer(unit) {
     private lazy val liftableMap = new mutable.HashMap[Symbol, (Symbol, List[Tree])]()
 
+    private val stateMachineClasses, asyncMethods = mutable.HashSet[Symbol]()
+
     override def transformUnit(unit: CompilationUnit): Unit = {
       if (settings.async.value) {
-        // NoSourceFile can happen for, e.g., toolbox compilation; overestimate by always transforming them. See test/async/jvm/toolbox.scala
-        val shouldTransform = unit.source == NoSourceFile || sourceFilesToTransform(unit.source) || (unit.source match {
-          // scala/bug#13050, see also `PerRunReporting.repSrc`
-          case r: ReplBatchSourceFile => sourceFilesToTransform(r.parserSource)
-          case _ => false
-        })
-        if (shouldTransform) super.transformUnit(unit)
-        if (awaits.exists(_.isInitialized)) {
-          unit.body.foreach {
-            case tree: RefTree if tree.symbol != null && awaits.contains(tree.symbol) =>
-              val sym = tree.symbol
-              val msg = sym.compileTimeOnlyMessage.getOrElse(s"`${sym.decodedName}` must be enclosed in an `async` block").stripPrefix(compileTimeOnlyPrefix)
-              global.reporter.error(tree.pos, msg)
-            case _ =>
-          }
-        }
+        pendingErrors = mutable.ListBuffer()
+        try {
+          if (shouldTransform(unit)) super.transformUnit(unit)
+          if (awaits.exists(_.isInitialized)) reportRemainingAwaits(unit, stateMachineClasses, asyncMethods)
+          pendingErrors.sortBy(_._1.pointOrElse(0)).foreach { case (pos, msg) => global.reporter.error(pos, msg) }
+        } finally pendingErrors = null
       }
     }
 
@@ -108,8 +181,8 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
     // }
     //
     // The RHS of the method is transformed into a state machine with that transformation tailored by the
-    // `AsyncAttachment` (the await method, the post-ANF hook and so on). Local val/var/def/class/object trees that are referred to from multiple states
-    // are lifted into members of the enclosing class.
+    // `AsyncAttachment` (the await method, the post-ANF hook and so on). Local vals and vars that are referred to from multiple states
+    // are lifted into fields of the enclosing class.
     override def transform(tree: Tree): Tree =
       super.transform(tree) match {
         case cd: ClassDef if liftableMap.contains(cd.symbol) =>
@@ -126,24 +199,14 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
 
         case dd: DefDef if dd.hasAttachment[AsyncAttachment] =>
           val asyncAttachment = dd.getAndRemoveAttachment[AsyncAttachment].get
-          val asyncBody = (dd.rhs: @unchecked) match {
-            case Block(Apply(_, body :: Nil) :: Nil, Literal(Constant(()))) => body
-          }
+          val asyncBody = asyncBodyOf(dd)
 
           atOwner(dd, dd.symbol) {
-            val trSym = dd.vparamss.head.last.symbol
-            val selfSym = if (dd.symbol.owner.isTerm) dd.vparamss.head.head.symbol else NoSymbol
             val saved = currentTransformState
-            currentTransformState = new AsyncTransformState(
-              asyncAttachment.awaitSymbol,
-              asyncAttachment.postAnfTransform,
-              asyncAttachment.stateDiagram,
-              asyncAttachment.allowExceptionsToPropagate,
-              this,
-              selfSym,
-              trSym,
-              asyncBody.tpe,
-              asyncNames)
+            currentTransformState = newTransformState(dd, asyncAttachment, this)
+            val selfSym = currentTransformState.exteralFsmSelfParam
+            asyncMethods += dd.symbol
+            if (selfSym == NoSymbol) stateMachineClasses += currentTransformState.stateMachineClass
             try {
               val (newRhs, liftedTrees) = asyncTransform(asyncBody)
               liftableMap(currentTransformState.stateMachineClass) = (dd.symbol, liftedTrees)
@@ -209,31 +272,20 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
     //   - lifted local variables are entered into the scope of the state machine class
     //   - references to them are rewritten as referencs to the fields.
     //   - the rhs of ValDefs that initialize such fields is turned into an assignment to the field
+    //   - a function reads the fields it refers to when it is created
     private class UseFields(initLocalTyper: analyzer.Typer, stateMachineClass: Symbol,
-                            applySym: Symbol, liftedSyms: Set[Symbol], selfSym: Symbol) extends explicitOuter.OuterPathTransformer(initLocalTyper) {
+                            applySym: Symbol, liftedSyms: Set[Symbol], selfSym: Symbol) extends TypingTransformer(initLocalTyper) {
       private def fieldSel(tree: Tree) = {
-        assert(currentOwner != NoSymbol, "currentOwner cannot be NoSymbol")
-        val outerOrThis =
-          if (selfSym != NoSymbol)
-            gen.mkAttributedIdent(selfSym)
-          else if (stateMachineClass == currentClass)
-            gen.mkAttributedThis(stateMachineClass)
-          else {
-            // These references need to be selected from an outer reference, because explicitouter
-            // has already run we must perform this transform explicitly here.
-            tree.symbol.makeNotPrivate(tree.symbol.owner)
-            outerPath(outerValue, currentClass.outerClass, stateMachineClass)
-          }
-        atPos(tree.pos)(Select(outerOrThis.setType(stateMachineClass.tpe), tree.symbol).setType(tree.symbol.tpe))
+        // Only the async method refers to lifted locals: lambdalift has passed them to everything nested in it
+        assert(currentClass == stateMachineClass || selfSym != NoSymbol, s"reference to ${tree.symbol} from $currentClass")
+        val thisRef = if (selfSym != NoSymbol) gen.mkAttributedIdent(selfSym) else gen.mkAttributedThis(stateMachineClass)
+        atPos(tree.pos)(Select(thisRef.setType(stateMachineClass.tpe), tree.symbol).setType(tree.symbol.tpe))
       }
       override def transform(tree: Tree): Tree = tree match {
         case ValDef(_, _, _, rhs) if liftedSyms(tree.symbol) && currentOwner == applySym =>
           // Drop the lifted definitions from the apply method
           val rhs1 = transform(rhs.changeOwner(tree.symbol, currentOwner))
           deriveTree(rhs1, definitions.UnitTpe)(t => treeCopy.Assign(rhs1, fieldSel(tree), adapt(t, tree.symbol.tpe)))
-        case _: DefTree if liftedSyms(tree.symbol) && currentOwner == applySym =>
-          // Drop the lifted definitions from the apply method
-          EmptyTree
         case md: MemberDef =>
           if (currentOwner == stateMachineClass) {
             if (liftedSyms(tree.symbol)) {
@@ -247,6 +299,22 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
           treeCopy.Assign(tree, fieldSel(i), adapt(transform(rhs), i.symbol.tpe))
         case Ident(name) if liftedSyms(tree.symbol) =>
           fieldSel(tree).setType(tree.tpe)
+        case fn: Function =>
+          // lambdalift has made the function body a call to a method, passing the locals that the function refers to,
+          // which delambdafy captures when it creates the function. A local in the body of a loop is a new variable in
+          // each iteration, but all iterations share the field that it is lifted to, so read the field when the
+          // function is created rather than when it is called. A var that a function refers to is a box by now, so
+          // the function still shares the variable with the rest of its iteration.
+          val captured = fn.body.collect { case i: Ident if liftedSyms(i.symbol) => i.symbol }.distinct
+          if (captured.isEmpty) super.transform(tree)
+          else {
+            val copies = captured.map { sym =>
+              val copy = currentOwner.newTermSymbol(unit.freshTermName(sym.name.toStringWithSuffix("$")), tree.pos, SYNTHETIC).setInfo(sym.info)
+              atPos(tree.pos)(ValDef(copy, fieldSel(Ident(sym).setPos(tree.pos))).setType(NoType))
+            }
+            val fn1 = super.transform(tree.substituteSymbols(captured, copies.map(_.symbol)))
+            atPos(tree.pos)(Block(copies, fn1).setType(fn1.tpe))
+          }
         case _: TypeTree =>
           tree
         case _ =>

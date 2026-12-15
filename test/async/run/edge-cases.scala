@@ -299,7 +299,6 @@ object Test {
       val fut = Option("bob")
       val x = Person(value(fut))
       x.base
-      assert(Person.getClass.getName == classOf[Person].getName + "$", (Person.getClass.getName, classOf[Person].getName))
       x.name
     })
   }

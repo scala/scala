@@ -33,6 +33,9 @@ private[async] trait TransformUtils extends AsyncTransformStates {
 
   def isAwait(fun: Tree): Boolean = fun.symbol == currentTransformState.Async_await
 
+  /** Reports an error about the use of `await`; the errors of a compilation unit are reported in source order. */
+  def reportAsyncError(pos: Position, msg: String): Unit
+
   def isBooleanAnd(sym: Symbol): Boolean =
     sym.owner == definitions.BooleanClass && sym == definitions.Boolean_and
   def isBooleanOr(sym: Symbol): Boolean =
