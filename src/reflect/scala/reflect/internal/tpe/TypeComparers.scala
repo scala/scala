@@ -396,6 +396,7 @@ trait TypeComparers {
     case (SingleType(ThisType(lpre), v1), SingleType(SuperType(ThisType(rpre), _), v2)) => (lpre eq rpre) && (v1.overrideChain contains v2)
     case _                                                                              => false
   }
+  /** A static class without type arguments: a proper type, or the unapplied type constructor of a polymorphic class. */
   private def isNoArgStaticClassTypeRef(tp: Type) = tp match {
     // isStatic to allow prefixes with type vars to accumulate constraints in the slow path in isHKSubType
     case TypeRef(_, sym, Nil) if sym.isClass && sym.isStatic => true
@@ -453,11 +454,14 @@ trait TypeComparers {
     // is not one of the kind-polymorphic types `Nothing` and `Any`.
     (    ((tp1.typeSymbol eq NothingClass) && !isMethodType(tp1)) // @M Nothing is subtype of every well-kinded type
       || ((tp2.typeSymbol eq AnyClass) && !isMethodType(tp2))     // @M Any is supertype of every well-kinded type (@PP: is it? What about continuations plugin?)
-      || (if (isNoArgStaticClassTypeRef(tp1) && isNoArgStaticClassTypeRef(tp2))
-            tp1.typeSymbolDirect.isNonBottomSubClass(tp2.typeSymbolDirect) // OPT faster than comparing eta-expanded types
-          else
-            isSub(tp1.withoutAnnotations, tp2.withoutAnnotations) && annotationCheckerSupport.annotationsConform(tp1, tp2)
-         )
+      || {
+           // OPT no need to compare the eta-expansions of two static class type refs when the first class does not derive
+           // from the second: the answer is false. Deriving is not enough for true: given `class B[X] extends A[Int]`,
+           // `[X]B[X]` does not conform to `[X]A[X]`.
+           val unrelatedStaticClasses =
+             isNoArgStaticClassTypeRef(tp1) && isNoArgStaticClassTypeRef(tp2) && !tp1.typeSymbolDirect.isNonBottomSubClass(tp2.typeSymbolDirect)
+           !unrelatedStaticClasses && isSub(tp1.withoutAnnotations, tp2.withoutAnnotations) && annotationCheckerSupport.annotationsConform(tp1, tp2)
+         }
     )
   }
 
