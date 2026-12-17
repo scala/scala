@@ -133,6 +133,8 @@ abstract class AbstractCodeActionTest extends BytecodeTesting {
   def inharomnicNumeric(): Unit = {
     assertCodeSuggestion("class C { val a = 1L; val b: Double = a }", "class C { val a = 1L; val b: Double = a.toDouble }")
     assertCodeSuggestion("class C { val a = 1L; val b: Double = a + a }", "class C { val a = 1L; val b: Double = (a + a).toDouble }")
+    assertCodeSuggestion("class C { val a = 1L; val b: Double = { a } + a }",
+      "class C { val a = 1L; val b: Double = ({ a } + a).toDouble }")
   }
 
   @Test

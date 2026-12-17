@@ -156,7 +156,11 @@ self =>
   val global: Global
   import global._
 
-  case class OpInfo(lhs: Tree, operator: TermName, targs: List[Tree], operatorPos: Position, targsPos: Position) {
+  /** @param lhsStart the offset of the first token of `lhs`; in `{ x }`, the brace comes before
+   *                  the tree of `lhs`
+   */
+  case class OpInfo(lhs: Tree, operator: TermName, targs: List[Tree], operatorPos: Position,
+                    targsPos: Position, lhsStart: Offset) {
     def precedence = Precedence(operator.toString)
   }
 
@@ -960,7 +964,7 @@ self =>
     private def opHead = opstack.head
     private def headPrecedence = opHead.precedence
     private def popOpInfo(): OpInfo = try opHead finally opstack = opstack.tail
-    private def pushOpInfo(top: Tree): Unit = {
+    private def pushOpInfo(top: Tree, topStart: Offset): Unit = {
       val name = in.name
       val nameStart = in.offset
       ident()
@@ -968,7 +972,7 @@ self =>
       val targsStart = in.offset
       val targs = if (in.token == LBRACKET) exprTypeArgs() else Nil
       val targsPos = if (targs.nonEmpty) Position.range(source, targsStart, targsStart, in.lastOffset) else NoPosition
-      val opinfo = OpInfo(top, name, targs, operatorPos, targsPos)
+      val opinfo = OpInfo(top, name, targs, operatorPos, targsPos, topStart)
       opstack ::= opinfo
     }
 
@@ -983,8 +987,7 @@ self =>
         syntaxError(opinfo.targsPos.point, "type application is not allowed for postfix operators")
 
       val lhs = reduceExprStack(base, opinfo.lhs)
-      val at = if (lhs.pos.isDefined) lhs.pos.start else start
-      atPos(opinfo.operatorPos.withStart(at)) {
+      atPos(opinfo.operatorPos.withStart(start)) {
         Select(stripParens(lhs), opinfo.operator.encode).updateAttachment(PostfixAttachment)
       }
     }
@@ -992,7 +995,10 @@ self =>
     /** Create tree representing (unencoded) binary operation expression or pattern. */
     def finishBinaryOp(isExpr: Boolean, opinfo: OpInfo, right: Tree): Tree = {
       import opinfo.{lhs => left, operator, targs, operatorPos, targsPos}
-      val pos = operatorPos.union(left.pos).union(right.pos).withEnd(in.lastOffset)
+      val leftPos =
+        if (!left.pos.isRange || useOffsetPositions) left.pos
+        else left.pos.withStart(opinfo.lhsStart min left.pos.start)
+      val pos = operatorPos.union(leftPos).union(right.pos).withEnd(in.lastOffset)
 
       if (targs.nonEmpty) {
         require(isExpr || targs.isEmpty || targs.exists(_.isErroneous), s"Binary op !isExpr but targs=$targs")
@@ -1004,9 +1010,9 @@ self =>
         migrationWarning(targsPos.point, msg, actions = runReporting.codeAction("use selection", pos, fix, msg))
       }
       val rightAssoc = !nme.isLeftAssoc(operator)
-      def mkSelection(t: Tree) = {
+      def mkSelection(t: Tree, tPos: Position) = {
         // if it's right-associative, `targs` are between `op` and `t` so make the pos transparent
-        val selPos = operatorPos.union(t.pos).makeTransparentIf(rightAssoc)
+        val selPos = operatorPos.union(tPos).makeTransparentIf(rightAssoc)
         val sel = atPos(selPos)(Select(stripParens(t), operator.encode))
         if (targs.isEmpty) sel
         else atPos(selPos.union(targsPos).makeTransparentIf(rightAssoc)) { TypeApply(sel, targs) }
@@ -1030,14 +1036,14 @@ self =>
         if (!isExpr)
           mkApply(Ident(operator.encode), stripParens(left) :: arguments)
         else if (!rightAssoc)
-          mkApply(mkSelection(left), arguments)
+          mkApply(mkSelection(left, leftPos), arguments)
         else {
           import symtab.Flags._
           val x = freshTermName(nme.RIGHT_ASSOC_OP_PREFIX)
           val liftedArg = atPos(left.pos) {
             ValDef(Modifiers(FINAL | SYNTHETIC | ARTIFACT), x, TypeTree(), stripParens(left))
           }
-          val apply = mkApply(mkSelection(right), List(Ident(x) setPos left.pos.focus))
+          val apply = mkApply(mkSelection(right, right.pos), List(Ident(x) setPos left.pos.focus))
           Block(liftedArg :: Nil, apply)
         }
       }
@@ -1692,7 +1698,15 @@ self =>
         def parseTry = atPos(in.skipToken()) {
           val body = expr()
           val handler: List[CaseDef] =
-            if (in.token == CATCH) { in.nextToken(); makeMatchFromExpr(expr()) }
+            if (in.token == CATCH) {
+              in.nextToken()
+              val start = in.offset
+              makeMatchFromExpr(expr()) match {
+                case (cdef @ CaseDef(EmptyTree, EmptyTree, _)) :: Nil if !useOffsetPositions =>
+                  atPos(start)(cdef) :: Nil
+                case cases => cases
+              }
+            }
             else Nil
           val finalizer = in.token match {
             case FINALLY => in.nextToken() ; expr()
@@ -1704,17 +1718,24 @@ self =>
       case WHILE =>
         def parseWhile = {
           val start = in.offset
-          atPos(in.skipToken()) {
+          val parsed = atPos(in.skipToken()) {
             val cond = condExpr()
             newLinesOpt()
             val body = expr()
             makeWhile(start, cond, body)
           }
+          parsed match {
+            case LabelDef(_, _, If(_, loopBody, _)) =>
+              // its range covers the condition, so it must not be opaque
+              loopBody.setPos(loopBody.pos.makeTransparent)
+            case _ =>
+          }
+          parsed
         }
         parseWhile
       case DO =>
         def parseDo = {
-          atPos(in.skipToken()) {
+          val parsed = atPos(in.skipToken()) {
             val lname: Name = freshTermName(nme.DO_WHILE_PREFIX)
             val body = expr()
             if (isStatSep) in.nextToken()
@@ -1722,6 +1743,13 @@ self =>
             val cond = condExpr()
             makeDoWhile(lname.toTermName, body, cond)
           }
+          parsed match {
+            case LabelDef(_, _, Block(_, loopTest)) =>
+              // its range covers the body, so it must not be opaque
+              loopTest.setPos(loopTest.pos.makeTransparent)
+            case _ =>
+          }
+          parsed
         }
         parseDo
       case FOR =>
@@ -1737,7 +1765,7 @@ self =>
               gen.Yield(expr())
             } else
               expr()
-          gen.mkFor(enums, body)
+          gen.mkFor(enums, body, o2p(in.lastOffset))
         }
         def adjustStart(tree: Tree) =
           if (tree.pos.isRange && start < tree.pos.start)
@@ -1760,12 +1788,13 @@ self =>
         implicitClosure(in.skipToken(), location)
       case _ =>
         def parseOther: Tree = {
+          val start = in.offset
           var t = postfixExpr()
           in.token match {
             case EQUALS =>
               t match {
                 case Ident(_) | Select(_, _) | Apply(_, _) =>
-                  t = atPos(t.pos.start, in.skipToken()) { gen.mkAssign(t, expr()) }
+                  t = atPos(start, in.skipToken()) { gen.mkAssign(t, expr()) }
                 case _ =>
               }
             case COLON =>
@@ -1776,16 +1805,20 @@ self =>
                 val uscorePos = in.skipToken()
                 if (isIdent && in.name == nme.STAR) {
                   in.nextToken()
-                  t = atPos(t.pos.start, colonPos) {
+                  t = atPos(start, colonPos) {
                     Typed(t, atPos(uscorePos) { Ident(tpnme.WILDCARD_STAR) })
                   }
                 }
                 else syntaxErrorOrIncomplete("`*` expected", skipIt = true)
               }
               else if (isAnnotation)
-                t = annotations(skipNewLines = false).foldLeft(t)(makeAnnotated)
+                t = annotations(skipNewLines = false).foldLeft(t) { (acc, annot) =>
+                  val res = makeAnnotated(acc, annot)
+                  if (!useOffsetPositions && res.pos.isRange) res.pos = res.pos.withStart(start)
+                  res
+                }
               else
-                t = atPos(t.pos.start, colonPos) {
+                t = atPos(start, colonPos) {
                   val tpt = typeOrInfixType(location)
                   // for placeholder syntax `(_: Int) + 1`; function literal `(_: Int) => 42` uses `t` below
                   if (isWildcard(t))
@@ -1797,7 +1830,7 @@ self =>
                   Typed(t, tpt)
                 }
             case MATCH =>
-              t = atPos(t.pos.start, in.skipToken())(Match(stripParens(t), inBracesOrNil(caseClauses())))
+              t = atPos(start, in.skipToken())(Match(stripParens(t), inBracesOrNil(caseClauses())))
             case _ =>
           }
           // disambiguate between self types "x: Int =>" and orphan function literals "(x: Int) => ???"
@@ -1810,7 +1843,7 @@ self =>
           }
 
           if (in.token == ARROW && (location != InTemplate || lhsIsTypedParamList())) {
-            t = atPos(t.pos.start, in.skipToken()) {
+            t = atPos(start, in.skipToken()) {
               Function(convertToParams(t), if (location != InBlock) expr() else block())
             }
           }
@@ -1854,20 +1887,23 @@ self =>
       val base  = opstack
 
       @tailrec
-      def loop(top: Tree): Tree = if (!isIdent || followingIsScala3Vararg()) top else {
-        pushOpInfo(reduceExprStack(base, top))
+      def loop(top: Tree, at: Offset): Tree = if (!isIdent || followingIsScala3Vararg()) top else {
+        val lhs = reduceExprStack(base, top)
+        pushOpInfo(lhs, if ((lhs ne top) && lhs.pos.isDefined) lhs.pos.start else at)
         newLineOptWhenFollowing(isExprIntroToken)
-        if (isExprIntro)
+        if (isExprIntro) {
+          val nextStart = in.offset
           prefixExpr() match {
             case EmptyTree => reduceExprStack(base, top)
-            case next      => loop(next)
+            case next      => loop(next, nextStart)
           }
+        }
         else finishPostfixOp(start, base, popOpInfo())
       }
 
-      val expr = reduceExprStack(base, loop(prefixExpr()))
+      val expr = reduceExprStack(base, loop(prefixExpr(), start))
       if (followingIsScala3Vararg())
-        atPos(expr.pos.start) {
+        atPos(start, expr.pos.start) {
           Typed(stripParens(expr), atPos(in.skipToken()) { Ident(tpnme.WILDCARD_STAR) })
         }
       else expr
@@ -1953,14 +1989,14 @@ self =>
             case Ident(_) | Select(_, _) | Apply(_, _) | Literal(_) =>
               var app: Tree = t1
               while (in.token == LBRACKET)
-                app = atPos(t.pos.start, in.offset)(TypeApply(app, exprTypeArgs()))
+                app = atPos(start, in.offset)(TypeApply(app, exprTypeArgs()))
 
               simpleExprRest(start, app, canApply = true)
             case _ =>
               t1
           }
         case LPAREN | LBRACE if (canApply) =>
-          val app = atPos(t.pos.start, in.offset) {
+          val app = atPos(start, in.offset) {
             // look for anonymous function application like (f _)(x) and
             // translate to (f _).apply(x), bug #460
             val sel = t match {
@@ -1973,7 +2009,7 @@ self =>
           }
           simpleExprRest(start, app, canApply = true)
         case USCORE =>
-          atPos(t.pos.start, in.skipToken()) { MethodValue(stripParens(t)) }
+          atPos(start, in.skipToken()) { MethodValue(stripParens(t)) }
         case _ =>
           t
       }
@@ -2006,11 +2042,11 @@ self =>
         case _      => Nil
       }
     }
-    /** A succession of argument lists. */
-    def multipleArgumentExprs(): List[List[Tree]] = {
-      if (in.token != LPAREN) Nil
-      else argumentExprs() :: multipleArgumentExprs()
-    }
+    /** `fun`, which starts at `start`, applied to a succession of argument lists. */
+    @tailrec
+    final def applyArgumentExprs(start: Offset, fun: Tree): Tree =
+      if (in.token != LPAREN) fun
+      else applyArgumentExprs(start, atPos(start)(Apply(fun, argumentExprs())))
 
     /** {{{
      *  BlockExpr ::= `{` (CaseClauses | Block) `}`
@@ -2127,17 +2163,17 @@ self =>
         if (in.token != IF) Nil
         else makeFilter(in.offset, guard()) :: loop()
 
-      val tail =
-        if (allowNestedIf) loop()
-        else Nil
-
       // why max? IDE stress tests have shown that lastOffset could be less than start,
       // I guess this happens if instead if a for-expression we sit on a closing paren.
       val genPos = r2p(start, point, in.lastOffset max start)
+
+      val tail =
+        if (allowNestedIf) loop()
+        else Nil
       gen.mkGenerator(genPos, pat, hasEq, rhs) :: tail
     }
 
-    def makeFilter(start: Offset, tree: Tree) = gen.Filter(tree).setPos(r2p(start, tree.pos.point, tree.pos.end))
+    def makeFilter(start: Offset, tree: Tree) = gen.Filter(tree).setPos(r2p(start, tree.pos.point))
 
 /* -------- PATTERNS ------------------------------------------- */
 
@@ -2216,9 +2252,10 @@ self =>
       def pattern2(): Tree = pattern3() match {
         case p @ Ident(name) if in.token == AT =>
           in.nextToken()
-          val body = pattern3()
+          val pat = unstrippedPattern3()
+          val body = stripParens(pat)
           if (name == nme.WILDCARD) body
-          else atPos(p.pos.start, p.pos.start, body.pos.end) {
+          else atPos(p.pos.start, p.pos.start, pat.pos.end) {
             val t = Bind(name, body)
             body match {
               case Ident(nme.WILDCARD) if settings.warnUnusedPatVars || settings.warnPatternShadow => t.updateAttachment(NoWarnAttachment)
@@ -2233,7 +2270,9 @@ self =>
        *                |  SimplePattern {Id [nl] SimplePattern}
        *  }}}
        */
-      def pattern3(): Tree = {
+      def pattern3(): Tree = stripParens(unstrippedPattern3())
+
+      private def unstrippedPattern3(): Tree = {
         val top = simplePattern(() => badPattern3())
         val base = opstack
         // See scala/bug#3189, scala/bug#4832 for motivation. Cf scala/bug#3480 for counter-motivation.
@@ -2258,29 +2297,38 @@ self =>
           else EmptyTree
         @tailrec
         def loop(top: Tree): Tree = reduceStack(isExpr = false, base, top) match {
-          case next if isIdent && !isRawBar => pushOpInfo(next); loop(simplePattern(() => badPattern3()))
+          case next if isIdent && !isRawBar =>
+            pushOpInfo(next, if (next.pos.isDefined) next.pos.start else in.offset)
+            loop(simplePattern(() => badPattern3()))
           case next                         => next
         }
-        checkWildStar orElse stripParens(loop(top))
+        checkWildStar orElse loop(top)
       }
+
+      private final val PatStarNone = 0
+      private final val PatStarOnly = 1
+      private final val PatStarBoth = 2 // _*
 
       def badPattern3(): Tree = {
         def isComma                = in.token == COMMA
         def isDelimiter            = in.token == RPAREN || in.token == RBRACE
         def isCommaOrDelimiter     = isComma || isDelimiter
-        val (isUnderscore, isStar) = opstack match {
-          case OpInfo(Ident(nme.WILDCARD), nme.STAR, _, _, _) :: _ => (true,   true)
-          case OpInfo(_, nme.STAR, _, _, _) :: _                   => (false,  true)
-          case _                                                   => (false, false)
+        val patStar = opstack match {
+          case op :: _ if op.operator == nme.STAR =>
+            op.lhs match {
+              case Ident(nme.WILDCARD) => PatStarBoth
+              case _                   => PatStarOnly
+            }
+          case _ => PatStarNone
         }
-        def isSeqPatternClose = isUnderscore && isStar && isSequenceOK && isDelimiter
+        def isSeqPatternClose = patStar == PatStarBoth && isSequenceOK && isDelimiter
         val preamble = "bad simple pattern:"
-        val subtext = (isUnderscore, isStar, isSequenceOK) match {
-          case (true,  true, true)  if isComma            => "bad use of _* (a sequence pattern must be the last pattern)"
-          case (true,  true, true)  if isDelimiter        => "bad brace or paren after _*"
-          case (true,  true, false) if isDelimiter        => "bad use of _* (sequence pattern not allowed)"
-          case (false, true, true)  if isDelimiter        => "use _* to match a sequence"
-          case (false, true, _)     if isCommaOrDelimiter => "trailing * is not a valid pattern"
+        val subtext = (patStar, isSequenceOK) match {
+          case (PatStarBoth, true)  if isComma            => "bad use of _* (a sequence pattern must be the last pattern)"
+          case (PatStarBoth, true)  if isDelimiter        => "bad brace or paren after _*"
+          case (PatStarBoth, false) if isDelimiter        => "bad use of _* (sequence pattern not allowed)"
+          case (PatStarOnly, true)  if isDelimiter        => "use _* to match a sequence"
+          case (PatStarOnly, _)     if isCommaOrDelimiter => "trailing * is not a valid pattern"
           case _                                          => null
         }
         val msg = if (subtext != null) s"$preamble $subtext" else "illegal start of simple pattern"
@@ -2493,10 +2541,11 @@ self =>
       atPos(in.offset)(New(exprSimpleType(), List(argumentExprs())))
     }
 
-    def annotationExpr(): Tree = atPos(in.offset) {
+    def annotationExpr(): Tree = {
+      val start = in.offset
       val t = exprSimpleType()
-      if (in.token == LPAREN) New(t, multipleArgumentExprs())
-      else New(t, Nil)
+      val args = if (in.token == LPAREN) argumentExprs() else Nil
+      applyArgumentExprs(start, atPos(start)(ApplyConstructor(t, args)))
     }
 
 /* -------- PARAMETERS ------------------------------------------- */
@@ -2958,7 +3007,7 @@ self =>
               }
               placeholderParams = placeholderParams.tail
               (EmptyTree, x.pos, mods | Flags.DEFAULTINIT)
-            case x => (x, x.pos, mods)
+            case x => (x, x.pos | o2p(in.lastOffset), mods)
           }
         }
       // each valdef gets transparent defPos with point at name and NamePos
@@ -3129,17 +3178,17 @@ self =>
      *  SelfInvocation  ::= this ArgumentExprs {ArgumentExprs}
      *  }}}
      */
-    def selfInvocation(): Tree =
-      atPos(accept(THIS)) {
+    def selfInvocation(): Tree = {
+      val start = accept(THIS)
+      newLineOptWhenFollowedBy(LBRACE)
+      var t = atPos(start)(Apply(Ident(nme.CONSTRUCTOR), argumentExprs()))
+      newLineOptWhenFollowedBy(LBRACE)
+      while (in.token == LPAREN || in.token == LBRACE) {
+        t = atPos(start)(Apply(t, argumentExprs()))
         newLineOptWhenFollowedBy(LBRACE)
-        var t = Apply(Ident(nme.CONSTRUCTOR), argumentExprs())
-        newLineOptWhenFollowedBy(LBRACE)
-        while (in.token == LPAREN || in.token == LBRACE) {
-          t = Apply(t, argumentExprs())
-          newLineOptWhenFollowedBy(LBRACE)
-        }
-        t
       }
+      t
+    }
 
     /** {{{
      *  ConstrBlock    ::=  `{` SelfInvocation {semi BlockStat} `}`
@@ -3294,7 +3343,7 @@ self =>
      */
     def packageObjectDef(start: Offset): PackageDef = {
       val defn   = objectDef(in.offset, NoMods, isPackageObject = true)
-      val pidPos = o2p(defn.pos.start)
+      val pidPos = o2p(defn.pos.point)
       val pkgPos = r2p(start, pidPos.point)
       gen.mkPackageObject(defn, pidPos, pkgPos)
     }
@@ -3315,11 +3364,7 @@ self =>
       val parents = new ListBuffer[Tree]
       def readAppliedParent() = {
         val start = in.offset
-        val parent = startAnnotType()
-        parents += (in.token match {
-          case LPAREN => atPos(start)(multipleArgumentExprs().foldLeft(parent)(Apply.apply))
-          case _      => parent
-        })
+        parents += applyArgumentExprs(start, startAnnotType())
       }
       readAppliedParent()
       while (in.token == WITH) { in.nextToken(); readAppliedParent() }
