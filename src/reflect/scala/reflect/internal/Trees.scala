@@ -1659,14 +1659,15 @@ trait Trees extends api.Trees {
     protected val changedSymbols = mutable.Set.empty[Symbol]
     protected val treeTypes = mutable.Set.empty[Type]
 
-    def change(sym: Symbol): Unit = {
-      if (sym != NoSymbol && sym.owner == oldowner) {
-        sym.owner = newowner
-        changedSymbols += sym
-        if (sym.isModule) {
-          sym.moduleClass.owner = newowner
-          changedSymbols += sym.moduleClass
-        }
+    def change(sym: Symbol): Unit =
+      if (sym != NoSymbol && sym.owner == oldowner) move(sym)
+
+    protected def move(sym: Symbol): Unit = {
+      sym.owner = newowner
+      changedSymbols += sym
+      if (sym.isModule) {
+        sym.moduleClass.owner = newowner
+        changedSymbols += sym.moduleClass
       }
     }
 
@@ -1696,6 +1697,16 @@ trait Trees extends api.Trees {
       }
       tree.traverse(this)
     }
+  }
+
+  /** A `ChangeOwnerTraverser` that also moves each definition that no definition of the tree encloses, whatever
+   *  its owner. A failed attempt of typer can leave such a definition under an owner of its own.
+   */
+  class ChangeOutermostOwnerTraverser(from: Symbol, to: Symbol) extends ChangeOwnerTraverser(from, to) {
+    currentOwner = oldowner
+
+    override def change(sym: Symbol): Unit =
+      if (sym != NoSymbol && (currentOwner == oldowner || sym.owner == oldowner)) move(sym)
   }
 
   class LocalOwnersTraverser extends InternalTraverser {
