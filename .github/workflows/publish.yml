@@ -27,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     # the secrets live in an environment per release branch, which only that branch can use
     environment: publish-${{ github.ref_name }}
+    # caches are shared with jobs that hold no secrets, whose code could plant something in them
+    cache-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +39,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 8
-          cache: sbt
       - uses: sbt/setup-sbt@ecad189dd245444b9ae0a0cd5922fd938b88906f # v1.5.12
         with:
           # the cache is for sbt 2
@@ -101,6 +102,7 @@ jobs:
     needs: spec-build
     runs-on: ubuntu-latest
     environment: publish-${{ github.ref_name }}
+    cache-mode: none
     # rsync from an older run must not finish after a newer one
     concurrency:
       group: spec-${{ github.ref }}
