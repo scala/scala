@@ -210,7 +210,7 @@ trait Namers extends MethodSynthesis {
       else innerNamer
     }
 
-    private def inCurrentScope(m: Symbol): Boolean = {
+    private[typechecker] def inCurrentScope(m: Symbol): Boolean = {
       if (owner.isClass) owner == m.owner
       else context.scope.lookupSymbolEntry(m) match {
         case null => false

@@ -34,6 +34,8 @@ trait RichCompilationUnits { self: Global =>
      */
     var status: Int = NotLoaded
 
+    private[interactive] lazy val enteredTopLevels = scala.collection.mutable.HashSet.empty[Symbol]
+
     /** Unit has been parsed */
     def isParsed: Boolean = status >= JustParsed
 

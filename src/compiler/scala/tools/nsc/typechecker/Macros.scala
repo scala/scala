@@ -545,6 +545,9 @@ trait Macros extends MacroRuntimes with Traces with Helpers {
    *    the expandee with an error marker set   if there has been an error
    */
   abstract class MacroExpander(val typer: Typer, val expandee: Tree) {
+    protected def shouldDiscard: Boolean =
+      settings.Ymacroexpand.value == settings.MacroExpand.Discard && !typer.context.isSearchingForImplicitParam
+
     def onSuccess(expanded: Tree): Tree
     def onFallback(expanded: Tree): Tree
     def onSuppressed(expandee: Tree): Tree = expandee
@@ -608,7 +611,7 @@ trait Macros extends MacroRuntimes with Traces with Helpers {
                 // see https://groups.google.com/group/scala-internals/browse_thread/thread/492560d941b315cc
                 val expanded1 = try onSuccess(positionsToOffset(duplicateAndKeepPositions(expanded))) finally popMacroContext()
                 if (!hasMacroExpansionAttachment(expanded1)) linkExpandeeAndExpanded(expandee, expanded1)
-                if (settings.Ymacroexpand.value == settings.MacroExpand.Discard && !typer.context.isSearchingForImplicitParam) {
+                if (shouldDiscard) {
                   suppressMacroExpansion(expandee)
                   expandee.setType(expanded1.tpe)
                 }

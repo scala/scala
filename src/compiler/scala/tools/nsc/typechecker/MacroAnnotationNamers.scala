@@ -26,6 +26,12 @@ trait MacroAnnotationNamers { self: AbstractAnalyzer =>
     import NamerErrorGen._
     import typer.TyperErrorGen._
 
+    private def loadingPackageObject(mdef: ModuleDef): Boolean =
+      mdef.name == nme.PACKAGEkw && mdef.mods.annotations.isEmpty && (context.scope.lookupModule(mdef.name).rawInfo match {
+        case loader: SymLoader => loader.fromSource
+        case _ => false
+      })
+
     override def standardEnterSym(tree: Tree): Context = {
       def dispatch() = {
         var returnContext = context
@@ -36,6 +42,10 @@ trait MacroAnnotationNamers { self: AbstractAnalyzer =>
             createAssignAndEnterSymbol(tree)
             finishSymbol(tree)
             returnContext = context.makeImportContext(tree)
+          case mdef: ModuleDef if loadingPackageObject(mdef) =>
+            // A source loader may already be completing the package object.
+            // Use normal module entry rather than restoring its old LOCKED flag.
+            super.standardEnterSym(mdef)
           case impl: ImplDef if intrinsicClassFor(impl) != NoSymbol =>
             // Let the ordinary namer report the error before macro symbol entry.
             super.standardEnterSym(impl)
@@ -48,7 +58,7 @@ trait MacroAnnotationNamers { self: AbstractAnalyzer =>
       }
       tree.symbol match {
         case NoSymbol => try dispatch() catch typeErrorHandler(tree, context)
-        case sym      => enterExistingSym(sym, tree)
+        case _        => super.standardEnterSym(tree) // also re-enter imports in the new context
       }
     }
 
@@ -117,9 +127,7 @@ trait MacroAnnotationNamers { self: AbstractAnalyzer =>
         case mdef @ ModuleDef(mods, name, _) =>
           var m: Symbol = context.scope lookupModule name
           val moduleFlags = mods.flags | MODULE
-          // TODO: inCurrentScope(m) check that's present in vanilla Namer is omitted here
-          // this fixes SI-3772, but may break something else - I didn't have time to look into that
-          if (m.isModule && !m.hasPackageFlag && (currentRun.canRedefine(m) || m.isSynthetic || isExpanded(m))) {
+          if (m.isModule && !m.hasPackageFlag && inCurrentScope(m) && (currentRun.canRedefine(m) || m.isSynthetic || isExpanded(m))) {
             // This code accounts for the way the package objects found in the classpath are opened up
             // early by the completer of the package itself. If the `packageobjects` phase then finds
             // the same package object in sources, we have to clean the slate and remove package object
@@ -618,6 +626,9 @@ trait MacroAnnotationNamers { self: AbstractAnalyzer =>
     // also see https://github.com/scalamacros/paradise/issues/64
     protected def patchedCompanionSymbolOf(original: Symbol, ctx: Context): Symbol = if (original == NoSymbol) NoSymbol else {
       val owner = original.owner
+      // Nested blocks can share an owner. A local companion must be in the
+      // same lexical scope as the class (scala/bug#3772).
+      if (owner.isTerm) return ctx.lookupCompanionInIncompleteOwner(original)
       // SI-7264 Force the info of owners from previous compilation runs.
       //         Doing this generally would trigger cycles; that's what we also
       //         use the lower-level scan through the current Context as a fall back.
@@ -702,15 +713,10 @@ trait MacroAnnotationNamers { self: AbstractAnalyzer =>
           newTyper(blockContext.outer)
         }
       }
-      def onlyIfExpansionAllowed[T](expand: => Option[T]): Option[T] = {
-        if (settings.Ymacroexpand.value == settings.MacroExpand.None) None
-        else {
-          val oldYmacroexpand = settings.Ymacroexpand.value
-          try { settings.Ymacroexpand.value = settings.MacroExpand.Normal; expand }
-          catch { case ex: Exception => settings.Ymacroexpand.value = oldYmacroexpand; throw ex }
-        }
-      }
       def expand(): Option[Tree] = (new DefMacroExpander(typer, expandee, NOmode, WildcardType) {
+        // The namer needs the definitions even when ordinary macro calls are
+        // retained for the IDE. Never change the compiler-wide expansion mode.
+        override protected def shouldDiscard = false
         override def onSuccess(expanded: Tree) = expanded
       })(expandee) match {
         case tree if tree.isErroneous => None
@@ -770,7 +776,7 @@ trait MacroAnnotationNamers { self: AbstractAnalyzer =>
         }
       }
       for {
-        lowlevelExpansion <- onlyIfExpansionAllowed(expand())
+        lowlevelExpansion <- if (settings.Ymacroexpand.value == settings.MacroExpand.None) None else expand()
         expansion <- Some(extract(lowlevelExpansion))
         duplicated = expansion.map(duplicateAndKeepPositions)
         validatedExpansion <- validate(duplicated)
