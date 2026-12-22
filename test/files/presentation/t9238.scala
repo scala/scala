@@ -5,7 +5,13 @@ import scala.tools.nsc.reporters.ConsoleReporter
 object Test {
 
   def main(args: Array[String]): Unit = {
+    check(false)
+    check(true)
+  }
+
+  def check(macroAnnotations: Boolean): Unit = {
     val settings = new Settings
+    settings.YmacroAnnotations.value = macroAnnotations
     settings.usejavacp.value = true
     val reporter = new ConsoleReporter(settings)
 
@@ -36,8 +42,6 @@ object Test {
       """.stripMargin
     )
 
-    load(prestestSrc)
-
     val opsSrc = new BatchSourceFile("ops.scala",
       """
         |package com.whatever
@@ -55,7 +59,10 @@ object Test {
         |}
       """.stripMargin)
 
-    load(opsSrc)
+    try {
+      load(prestestSrc)
+      load(opsSrc)
+    } finally iglobal.askShutdown()
 
     if(reporter.hasErrors) {
       throw new Exception("There were errors")

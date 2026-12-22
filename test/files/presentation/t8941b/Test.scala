@@ -43,8 +43,8 @@ object Test {
     """)
   }
 
-  def test(code0: String): Unit = {
-    val t = new IdempotencyTest {
+  def test(code0: String): Unit = for (enabled <- List(false, true)) {
+    val t = new IdempotencyTest(enabled) {
       def code = code0
     }
     t.show()
