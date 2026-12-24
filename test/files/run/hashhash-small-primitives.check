@@ -1,0 +1,20 @@
+-- Char 'a'
+##.toString         97
+"" + ##             97
+(## : Any).getClass java.lang.Integer
+isInstanceOf[Int]   true
+-- Byte 3
+##.toString         3
+"" + ##             3
+(## : Any).getClass java.lang.Integer
+isInstanceOf[Int]   true
+-- Short 4
+##.toString         4
+"" + ##             4
+(## : Any).getClass java.lang.Integer
+isInstanceOf[Int]   true
+-- Int 5 (control)
+##.toString         5
+"" + ##             5
+(## : Any).getClass java.lang.Integer
+isInstanceOf[Int]   true
