@@ -1044,6 +1044,14 @@ object BCodeHelpers {
       case LE => GT
       case x  => throw new MatchError(x)
     }
+    /** The test with its operands swapped, `a op b` is `b op.swap a`. */
+    def swap = this match {
+      case LT => GT
+      case GT => LT
+      case LE => GE
+      case GE => LE
+      case _  => this
+    }
     def opcodeIF = asm.Opcodes.IFEQ + op
     def opcodeIFICMP = asm.Opcodes.IF_ICMPEQ + op
   }
