@@ -10,9 +10,10 @@ import reporters.Reporter
   * `MagicInterruptionMarker` is typechecked, and then performs a targeted
   * typecheck of the tree at the special comment marker marker
   */  
-abstract class IdempotencyTest { self =>
+abstract class IdempotencyTest(macroAnnotations: Boolean) { self =>
   private val settings = new Settings
   settings.usejavacp.value = true
+  settings.YmacroAnnotations.value = macroAnnotations
 
   private object Break extends scala.util.control.ControlThrowable
 

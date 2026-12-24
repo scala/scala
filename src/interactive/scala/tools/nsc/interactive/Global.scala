@@ -26,7 +26,7 @@ import scala.tools.nsc.io.AbstractFile
 import scala.tools.nsc.reporters.Reporter
 import scala.tools.nsc.symtab.Flags.{ACCESSOR, PARAMACCESSOR}
 import scala.tools.nsc.symtab._
-import scala.tools.nsc.typechecker.{AbstractAnalyzer, Analyzer, Typers}
+import scala.tools.nsc.typechecker.{AbstractAnalyzer, Analyzer, MacroAnnotationNamers, Typers}
 import scala.util.control.Breaks._
 import scala.util.control.ControlThrowable
 
@@ -45,12 +45,70 @@ trait CommentPreservingTypers extends Typers {
   override def resetDocComments() = global.docCommentsSupport.cookedDocComments.clear()
 }
 
-trait InteractiveAnalyzer extends Analyzer {
+trait InteractiveAnalyzer extends Analyzer with MacroAnnotationNamers {
   val global : Global
   import global._
 
   override def newTyper(context: Context): InteractiveTyper = new Typer(context) with InteractiveTyper
-  override def newNamer(context: Context): InteractiveNamer = new Namer(context) with InteractiveNamer
+  override def newNamer(context: Context): InteractiveNamer =
+    if (settings.YmacroAnnotations.value) new InteractiveMacroAnnotationNamer(context)
+    else new Namer(context) with InteractiveNamer
+
+  private final class SourceRange(val pos: Position) {
+    var copies = 0
+  }
+
+  private final class InteractiveMacroAnnotationNamer(ctx: Context)
+    extends MacroAnnotationNamer(ctx) with InteractiveNamer {
+
+    override protected def expandAnnotationMacro(original: Tree, expandee: Tree): Option[List[Tree]] = {
+      // MacroExpander focuses every position. Remember the ranges on its
+      // private copies of the arguments, so source splices stay navigable.
+      val args = expandee match {
+        case Apply(_, trees) => trees
+        case _ => Nil
+      }
+      args.foreach(_.foreach { t =>
+        if (t.pos.isRange) t.updateAttachment(new SourceRange(t.pos))
+      })
+      val result = try super.expandAnnotationMacro(original, expandee)
+      finally args.foreach(_.foreach(t => if (t.canHaveAttrs) t.removeAttachment[SourceRange]))
+      result.foreach { trees =>
+        // A repeated splice does not uniquely identify a typed tree.
+        trees.foreach(_.foreach(_.attachments.get[SourceRange].foreach(_.copies += 1)))
+        def restore(t: Tree): Unit = if (t.canHaveAttrs) {
+          t match {
+            case m: MemberDef => m.mods.annotations.foreach(restore)
+            case _ =>
+          }
+          val children = t.children
+          children.foreach(restore)
+          val pos = t.getAndRemoveAttachment[SourceRange] match {
+            case Some(range) if range.copies == 1 && range.pos.focus == t.pos => range.pos
+            case _ => t.pos
+          }
+          // Rebuilt wrappers must contain the ranges of their children, but
+          // must not themselves answer a query for a generated definition.
+          children.find(c => c.pos.isRange && !pos.includes(c.pos)) match {
+            case Some(child) => t.setPos(wrappingPos(child.pos, children).makeTransparent)
+            case _ => t.setPos(pos)
+          }
+        }
+        // The namer validates the name and kind of top-level replacements.
+        // A rebuilt class or module may have lost its own range. A synthesized
+        // companion must never inherit the class's position.
+        if (original.symbol.isTopLevel) trees.foreach {
+          case m: ImplDef =>
+            (original :: args).collectFirst {
+              case src: ImplDef if src.pos.isRange && src.getClass == m.getClass && src.name == m.name => src.pos
+            }.foreach(m.setPos)
+          case _ =>
+        }
+        trees.foreach(restore)
+      }
+      result
+    }
+  }
 
   trait InteractiveTyper extends Typer {
     override def isInteractive = true
@@ -390,7 +448,21 @@ class Global(settings: Settings, _reporter: Reporter, projectName: String = "") 
 
   /** Called from typechecker every time a top-level class or object is entered.
    */
-  override def registerTopLevelSym(sym: Symbol): Unit = { currentTopLevelSyms += sym }
+  override def registerTopLevelSym(sym: Symbol): Unit = {
+    currentTopLevelSyms += sym
+    // Symbols survive edits, but a previous expansion refers to the old tree.
+    // Expanding a macro can re-enter its own symbol and companion, so only
+    // discard the attachments on the first entry for this parse.
+    if (settings.YmacroAnnotations.value) currentUnit match {
+      case unit: RichCompilationUnit if unit.source.file == sym.sourceFile && unit.enteredTopLevels.add(sym) =>
+        import analyzer._
+        unmarkWeak(sym)
+        unmarkExpanded(sym)
+        sym.removeAttachment[SymbolExpansionAttachment]
+        sym.removeAttachment[SymbolCompleterAttachment]
+      case _ =>
+    }
+  }
 
   /** A targeted type check stops early, before the `@nowarn` annotations in the rest of the unit are known.
    *  Its warnings stay suspended until a full type check of the unit reports them.
@@ -665,6 +737,7 @@ class Global(settings: Settings, _reporter: Reporter, projectName: String = "") 
   private def reset(unit: RichCompilationUnit): Unit = {
     unit.depends.clear(): @nowarn("cat=deprecation")
     unit.defined.clear(): @nowarn("cat=deprecation")
+    if (settings.YmacroAnnotations.value) unit.enteredTopLevels.clear()
     unit.synthetics.clear()
     unit.toCheck.clear()
     unit.checkedFeatures = Set()
@@ -698,22 +771,28 @@ class Global(settings: Settings, _reporter: Reporter, projectName: String = "") 
     unit.status = currentRunId
   }
 
+  private def removeTopLevelSym(sym: Symbol): Unit = {
+    sym.owner.info.decls unlink sym
+    // A speculative companion must be unlinked even if the unit is removed
+    // before typing, but it was never a declaration in the editor.
+    if (!settings.YmacroAnnotations.value || !analyzer.isWeak(sym))
+      deletedTopLevelSyms.synchronized { deletedTopLevelSyms += sym }
+    if (settings.YmacroAnnotations.value) currentRun.symSource -= sym
+    currentTopLevelSyms -= sym
+  }
+
   /** Update deleted and current top-level symbols sets */
   def syncTopLevelSyms(unit: RichCompilationUnit): Unit = {
     val deleted = currentTopLevelSyms filter { sym =>
-      /** We sync after namer phase and it resets all the top-level symbols
-       *  that survive the new parsing
-       *  round to NoPeriod.
-       */
-      sym.sourceFile == unit.source.file &&
-      sym.validTo != NoPeriod &&
-      runId(sym.validTo) < currentRunId
+      // Symbols from a parse interrupted before typing can still have
+      // NoPeriod, just like newly entered ones. When tracking entries for
+      // macro annotations we can distinguish these, including placeholders.
+      sym.sourceFile == unit.source.file && (
+        if (sym.validTo == NoPeriod) settings.YmacroAnnotations.value && !unit.enteredTopLevels(sym)
+        else runId(sym.validTo) < currentRunId
+      )
     }
-    for (d <- deleted) {
-      d.owner.info.decls unlink d
-      deletedTopLevelSyms.synchronized { deletedTopLevelSyms += d }
-      currentTopLevelSyms -= d
-    }
+    deleted.foreach(removeTopLevelSym)
   }
 
   /** Move list of files to front of allSources */
@@ -773,7 +852,13 @@ class Global(settings: Settings, _reporter: Reporter, projectName: String = "") 
 
   private[interactive] def reloadSource(source: SourceFile): Unit = {
     val unit = new RichCompilationUnit(source)
-    unitOfFile(source.file) = unit
+    val replaced = unitOfFile.put(source.file, unit)
+    // A reload supersedes any pending entries inherited from the previous run.
+    if (settings.YmacroAnnotations.value) replaced.filter(_.status == JustParsed).foreach { old =>
+      old.enteredTopLevels.foreach { sym =>
+        if (currentRun.symSource.get(sym).contains(source.file)) currentRun.symSource -= sym
+      }
+    }
     toBeRemoved.synchronized { toBeRemoved -= source.file }
     toBeRemovedAfterRun.synchronized { toBeRemovedAfterRun -= source.file }
     reset(unit)
@@ -800,11 +885,7 @@ class Global(settings: Settings, _reporter: Reporter, projectName: String = "") 
     informIDE("files deleted: " + sources)
     val deletedFiles = sources.map(_.file).toSet
     val deletedSyms = currentTopLevelSyms filter {sym => deletedFiles contains sym.sourceFile}
-    for (d <- deletedSyms) {
-      d.owner.info.decls unlink d
-      deletedTopLevelSyms.synchronized { deletedTopLevelSyms += d }
-      currentTopLevelSyms -= d
-    }
+    deletedSyms.foreach(removeTopLevelSym)
     sources foreach (removeUnitOf(_))
     minRunId = currentRunId
     respond(response)(())
@@ -1390,7 +1471,20 @@ class Global(settings: Settings, _reporter: Reporter, projectName: String = "") 
   }
 
   def newTyperRun(): Unit = {
+    val previous = currentTyperRun
     currentTyperRun = new TyperRun
+    // ensureUpToDate keeps JustParsed units without re-entering their symbols.
+    // A different unit can force one of these owners before we type its file.
+    // Without the source registration the macro annotation namer treats the
+    // owner as external to this run and tries to initialize it recursively.
+    if (settings.YmacroAnnotations.value && previous != null) {
+      previous.symSource.foreachEntry { (sym, file) =>
+        val pending = unitOfFile.get(file).exists(u => u.status == JustParsed && u.enteredTopLevels(sym))
+        if (pending && currentTopLevelSyms(sym) && sym.sourceFile == file &&
+            !toBeRemoved.synchronized(toBeRemoved(file)))
+          currentTyperRun.symSource(sym) = file
+      }
+    }
   }
 
   class TyperResult(val tree: Tree) extends ControlThrowable

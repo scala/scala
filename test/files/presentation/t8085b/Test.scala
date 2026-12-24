@@ -2,9 +2,14 @@ import scala.tools.nsc.interactive.tests.InteractiveTest
 import scala.reflect.internal.util.SourceFile
 import scala.tools.nsc.interactive.Response
 
-object Test extends InteractiveTest {
+object Test {
+  def main(args: Array[String]): Unit = {
+    new Check("-sourcepath src").main(args)
+    new Check("-sourcepath src -Ymacro-annotations").main(args)
+  }
+}
 
-  override def argsString = "-sourcepath src"
+class Check(override val argsString: String) extends InteractiveTest {
 
   override def execute(): Unit = {
     val src = loadSourceAndWaitUntilTypechecked("NodeScalaSuite.scala")
