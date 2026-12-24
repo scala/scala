@@ -43,8 +43,7 @@ trait LiveVariables extends ExprBuilder {
     // determine which fields should be live also at the end (will not be nulled out)
     liftedSyms.foreach { sym =>
       val tpSym = sym.info.typeSymbol
-      if ((tpSym.isPrimitiveValueClass || tpSym == definitions.NothingClass) || liftables.exists { tree =>
-        !liftedSyms.contains(tree.symbol) && tree.exists(_.symbol == sym)})
+      if (tpSym.isPrimitiveValueClass || tpSym == definitions.NothingClass)
         liftedSyms -= sym
     }
 
@@ -94,7 +93,8 @@ trait LiveVariables extends ExprBuilder {
 
         override def synchronizedCall(arg: Tree): Unit = capturingCheck(arg)
 
-        override def function(function: Function): Unit = capturingCheck(function)
+        // `UseFields` reads the fields that a function refers to when the function is created
+        override def function(function: Function): Unit = super[Traverser].traverse(function)
         override def function(expandedFunction: ClassDef): Unit = capturingCheck(expandedFunction)
       }
 

@@ -62,7 +62,7 @@ trait AsyncAnalysis extends TransformUtils  {
           reportUnsupportedAwait(tree, "try/catch")
           super.traverse(tree)
         case Throw(Apply(fun, Ident(name) :: _)) if fun.symbol.isConstructor && fun.symbol.owner == definitions.NonLocalReturnControlClass && name.startsWith(nme.NON_LOCAL_RETURN_KEY_STRING) =>
-          global.reporter.error(tree.pos, "return is illegal within a async block")
+          reportAsyncError(tree.pos, "return is illegal within a async block")
         case DefDef(mods, _, _, _, _, _) if tree.symbol.name.endsWith(nme.LAZY_SLOW_SUFFIX) && containsAwait(tree) =>
           reportUnsupportedAwait(tree, "lazy val initializer")
         case _                                                =>
@@ -93,8 +93,6 @@ trait AsyncAnalysis extends TransformUtils  {
       badAwaits.nonEmpty
     }
 
-    private def reportError(pos: Position, msg: String): Unit = {
-      global.reporter.error(pos, msg)
-    }
+    private def reportError(pos: Position, msg: String): Unit = reportAsyncError(pos, msg)
   }
 }
