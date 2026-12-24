@@ -13,6 +13,7 @@ trait T {
   def bool = f"$c%b" // warn just a null check
 
   def oops = s"${null} slipped thru my fingers" // warn
+  def foops = f"${null} slipped thru my fingers" // warn
 
   def ok = s"${c.toString}"
 
@@ -33,4 +34,10 @@ class Mitigations {
 
   def nopct = f"$s is ok"
   def nofmt = f"number $i"
+
+  final val k = "constant"
+  def konst = f"$k is ok"
+  def literal = f"${"literal"}%s is ok"
+
+  def formatted(x: java.util.Formattable) = f"$x formats itself"
 }
