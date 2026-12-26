@@ -334,7 +334,7 @@ trait NamesDefaults { self: AbstractAnalyzer =>
               arg match {
                 case _ if !repeated        => arg
                 case WildcardStarArg(expr) => expr
-                case _                     => blockTyper.typed(gen.mkSeqApply(resetAttrs(arg)))
+                case _                     => blockTyper.typed(gen.mkSeqApply(arg))
               }
             }
           Some(atPos(body.pos)(ValDef(sym, body).setType(NoType)))
