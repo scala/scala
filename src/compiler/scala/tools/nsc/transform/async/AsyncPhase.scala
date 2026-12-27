@@ -12,6 +12,7 @@
 
 package scala.tools.nsc.transform.async
 
+import scala.annotation.tailrec
 import scala.collection.mutable
 import scala.reflect.internal.Flags.{LIFTED, SYNTHETIC}
 import scala.tools.nsc.transform.{Transform, TypingTransformers}
@@ -75,19 +76,25 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
   private def nakedAwaitMessage(sym: Symbol): String =
     sym.compileTimeOnlyMessage.getOrElse(s"`${sym.decodedName}` must be enclosed in an `async` block").stripPrefix(compileTimeOnlyPrefix)
 
-  /** Reports the awaits that are left after the transform. Lambdalift has made everything nested in an async block a
-   *  member of the state machine class, so an await in such a member was nested in the block. Any other was outside
-   *  an async block that uses it.
+  /** Reports the awaits that are left after the transform.
+   *
+   *  An await that is nested in its async block is unsupported. Any other is outside an async block that uses it, which
+   *  is an error only if the await method is `@compileTimeOnly`: a macro or plugin can use a method that is also valid
+   *  outside an async block.
    */
-  private def reportRemainingAwaits(unit: CompilationUnit, stateMachineClasses: collection.Set[Symbol], asyncMethods: collection.Set[Symbol]): Unit = {
-    // The outermost definition nested in an async block that encloses `owner`, or NoSymbol
-    def nestedDefinition(owner: Symbol): Symbol = owner.ownerChain.find(s => stateMachineClasses(s.owner)) match {
-      case Some(member) if !asyncMethods(member) =>
-        var outermost = member
-        while (outermost.originalOwner.owner == outermost.owner && !asyncMethods(outermost.originalOwner))
-          outermost = outermost.originalOwner
-        outermost
-      case _ => NoSymbol
+  private def reportRemainingAwaits(unit: CompilationUnit, asyncMethods: collection.Map[Symbol, Symbol]): Unit = {
+    // The outermost definition that encloses `owner` and is nested in an async block that uses `await`, or NoSymbol.
+    // Lambdalift has moved the definitions that were nested in the block, so follow the original owners.
+    def nestedDefinition(owner: Symbol, await: Symbol): Symbol = {
+      @tailrec def loop(sym: Symbol, outermost: Symbol): Symbol =
+        if (sym == NoSymbol || sym.hasPackageFlag) NoSymbol
+        else if (outermost != NoSymbol && asyncMethods.get(sym).contains(await)) outermost
+        else {
+          val outermost1 = if (sym.isMethod || sym.isClass || sym.isAnonymousFunction) sym else outermost
+          if (outermost1 != NoSymbol && asyncBlockDefinitions.get(sym).contains(await)) outermost1
+          else loop(sym.originalOwner, outermost1)
+        }
+      loop(owner, NoSymbol)
     }
     def kind(sym: Symbol): String =
       if (sym.isModuleClass) "nested object"
@@ -97,15 +104,16 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
       else if (sym.name.containsName(nme.LAZY_SLOW_SUFFIX)) "lazy val initializer"
       else if (sym.isArtifact && sym.name.startsWith(nme.LIFTED_TREE)) "try/catch"
       else "nested method"
+    val asyncMethodAwaits = asyncMethods.valuesIterator.toSet
     object traverser extends Traverser {
       override def traverse(tree: Tree): Unit = {
         tree match {
-          case rt: RefTree if isDeferredAwait(rt) =>
-            val nested = nestedDefinition(currentOwner)
-            val msg =
-              if (nested == NoSymbol) nakedAwaitMessage(rt.symbol)
-              else s"${rt.symbol.decodedName} must not be used under a ${kind(nested)}."
-            reportAsyncError(rt.pos, msg)
+          case rt: RefTree if isDeferredAwait(rt) || asyncMethodAwaits(rt.symbol) =>
+            val nested = nestedDefinition(currentOwner, rt.symbol)
+            if (nested != NoSymbol)
+              reportAsyncError(rt.pos, s"${rt.symbol.decodedName} must not be used under a ${kind(nested)}.")
+            else if (isDeferredAwait(rt))
+              reportAsyncError(rt.pos, nakedAwaitMessage(rt.symbol))
           case _ =>
         }
         super.traverse(tree)
@@ -114,7 +122,12 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
     traverser.traverse(unit.body)
   }
 
+  // The await methods that are `@compileTimeOnly`
   private val awaits: mutable.Set[Symbol] = perRunCaches.newSet[Symbol]()
+
+  // Definitions in an async block that were typed before the block became the body of the async method, mapped to the
+  // await method of the block. Their original owner is the owner of the block, not the async method.
+  private val asyncBlockDefinitions: mutable.Map[Symbol, Symbol] = perRunCaches.newMap[Symbol, Symbol]()
 
   /**
    * Mark the given method as requiring an async transform.
@@ -131,6 +144,12 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
     val allowExceptionsToPropagate = config.contains("allowExceptionsToPropagate")
     method.updateAttachment(new AsyncAttachment(awaitMethod, postAnfTransform, stateDiagram, allowExceptionsToPropagate))
     method.updateAttachment(ForceMatchDesugar)
+    method.rhs.foreach {
+      case t @ (_: DefTree | _: Function) if t.hasExistingSymbol && t.symbol.owner == owner =>
+        asyncBlockDefinitions(t.symbol) = awaitMethod
+        if (t.symbol.isModule) asyncBlockDefinitions(t.symbol.moduleClass) = awaitMethod
+      case _ =>
+    }
     // Wrap in `{ expr: Any }` to force value class boxing before calling `completeSuccess`, see test/async/run/value-class.scala
     deriveDefDef(method) { rhs =>
       Block(Apply(gen.mkAttributedRef(definitions.Predef_locally), rhs :: Nil).updateAttachment(TypedExpectingUnitAttachment), Literal(Constant(())))
@@ -158,14 +177,15 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
   final class AsyncTransformer(unit: CompilationUnit) extends TypingTransformer(unit) {
     private lazy val liftableMap = new mutable.HashMap[Symbol, (Symbol, List[Tree])]()
 
-    private val stateMachineClasses, asyncMethods = mutable.HashSet[Symbol]()
+    // The await method of each async method in this unit
+    private val asyncMethods = mutable.HashMap[Symbol, Symbol]()
 
     override def transformUnit(unit: CompilationUnit): Unit = {
       if (settings.async.value) {
         pendingErrors = mutable.ListBuffer()
         try {
           if (shouldTransform(unit)) super.transformUnit(unit)
-          if (awaits.exists(_.isInitialized)) reportRemainingAwaits(unit, stateMachineClasses, asyncMethods)
+          if (asyncMethods.nonEmpty || awaits.exists(_.isInitialized)) reportRemainingAwaits(unit, asyncMethods)
           pendingErrors.sortBy(_._1.pointOrElse(0)).foreach { case (pos, msg) => global.reporter.error(pos, msg) }
         } finally pendingErrors = null
       }
@@ -205,8 +225,7 @@ abstract class AsyncPhase extends Transform with TypingTransformers with AnfTran
             val saved = currentTransformState
             currentTransformState = newTransformState(dd, asyncAttachment, this)
             val selfSym = currentTransformState.exteralFsmSelfParam
-            asyncMethods += dd.symbol
-            if (selfSym == NoSymbol) stateMachineClasses += currentTransformState.stateMachineClass
+            asyncMethods(dd.symbol) = asyncAttachment.awaitSymbol
             try {
               val (newRhs, liftedTrees) = asyncTransform(asyncBody)
               liftableMap(currentTransformState.stateMachineClass) = (dd.symbol, liftedTrees)
