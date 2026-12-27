@@ -12,76 +12,40 @@
 
 package scala.tools.nsc.transform.async
 
-import scala.collection.{mutable, Seq => CSeq}
+import scala.collection.mutable
 import scala.reflect.internal.Flags._
 
 trait Lifter extends ExprBuilder {
   import global._
 
   /**
-   * Identify which DefTrees are used (including transitively) which are declared
-   * in some state but used (including transitively) in another state.
+   * Identify the local vals and vars that are declared in some state but used in another state.
    *
-   * These will need to be lifted to class members of the state machine.
+   * These will need to be lifted to fields of the state machine. Local methods, classes and objects need no
+   * lifting: lambdalift has already made them members, passing them the locals that they refer to.
    */
   def liftables(asyncStates: List[AsyncState]): List[Tree] = {
-    object companionship {
-      private val companions = collection.mutable.Map[Symbol, Symbol]()
-
-      def record(classes: CSeq[Symbol], moduleClasses: CSeq[Symbol]): Unit = {
-        // Keep note of local companions so we rename them consistently when lifting.
-        for {
-          cd <- classes
-          md <- moduleClasses
-          if cd.name == md.name
-        } {
-          companions(cd) = md
-          companions(md) = cd
-        }
-      }
-      def companionOf(sym: Symbol): Symbol = {
-        companions.getOrElse(sym, NoSymbol)
-      }
-    }
-
-
-    val defs: mutable.LinkedHashMap[Tree, Int] = {
-      /** Collect the DefTrees directly enclosed within `t` that have the same owner */
+    val defs: mutable.LinkedHashMap[ValDef, Int] = {
+      /** Collect the ValDefs directly enclosed within `t` that have the same owner */
       object traverser extends Traverser {
-        val childDefs = mutable.ArrayBuffer[Tree]()
-        private val classesBuffer, moduleClassesBuffer = mutable.ArrayBuffer[Symbol]()
+        val childDefs = mutable.ArrayBuffer[ValDef]()
         override def traverse(tree: Tree): Unit = tree match {
           case _: LabelDef => super.traverse(tree)
-          case _: TypeDef =>
-            abort("Unexpected tree. TypeDefs should have been eliminated after erasure" + tree)
-          case _: DefTree => childDefs += tree
+          case vd: ValDef => childDefs += vd
+          case _: DefTree =>
+            abort("Unexpected local definition in an async block after lambdalift: " + tree)
           case _: Function =>
-          case Block(stats, expr) =>
-            classesBuffer.clear()
-            moduleClassesBuffer.clear()
-            for (stat <- stats) {
-              stat match {
-                case _: ClassDef =>
-                  val sym = stat.symbol
-                  val buffer = if (sym.isModuleClass) moduleClassesBuffer else classesBuffer
-                  buffer += sym
-                case _ =>
-              }
-            }
-            companionship.record(classesBuffer, moduleClassesBuffer)
-            assert(!expr.isInstanceOf[ClassDef], "expression cannot be a class def")
-            super.traverse(tree)
           case _ =>
             super.traverse(tree)
         }
       }
 
-      val result = mutable.LinkedHashMap[Tree, Int]()
+      val result = mutable.LinkedHashMap[ValDef, Int]()
 
       for (asyncState <- asyncStates) {
         traverser.childDefs.clear()
         traverser.traverse(Block(asyncState.stats, EmptyTree))
-        for (defTree <-traverser.childDefs) {
+        for (defTree <- traverser.childDefs) {
           result(defTree) = asyncState.state
         }
       }
@@ -94,15 +58,15 @@ trait Lifter extends ExprBuilder {
     }
 
     // The definitions trees
-    val symToTree: mutable.LinkedHashMap[Symbol, Tree] = defs.map {
+    val symToTree: mutable.LinkedHashMap[Symbol, ValDef] = defs.map {
       case (k, _) => (k.symbol, k)
     }
 
-    // The direct references of each definition tree
+    // The references from the RHS of each definition, which stays in the state that defines it
     val defSymToReferenced: mutable.LinkedHashMap[Symbol, List[Symbol]] = defs.map {
       case (tree, _) => (tree.symbol, tree.collect {
         case rt: RefTree if symToDefiningState.contains(rt.symbol) => rt.symbol
-      } ::: tree.symbol.info.collect { case TypeRef(_, sym, _) if symToDefiningState.contains(sym) => sym })
+      })
     }
 
     // The direct references of each block, excluding references of `DefTree`-s which
@@ -117,78 +81,32 @@ trait Lifter extends ExprBuilder {
       toMultiMap(refs)
     }
 
-    def liftableSyms: mutable.LinkedHashSet[Symbol] = {
-      val liftableMutableSet = mutable.LinkedHashSet[Symbol]()
-      def markForLift(sym: Symbol): Unit = {
-        if (!liftableMutableSet(sym)) {
-          liftableMutableSet += sym
-
-          // Only mark transitive references of defs, modules and classes. The RHS of lifted vals/vars
-          // stays in its original location, so things that it refers to need not be lifted.
-          if (!(sym.isTerm && (sym.asTerm.isVal || sym.asTerm.isVar)))
-            defSymToReferenced(sym).foreach(sym2 => markForLift(sym2))
-        }
-      }
-      // Start things with DefTrees directly referenced from statements from other states...
-      val liftableStatementRefs: List[Symbol] = stateIdToDirectlyReferenced.iterator.flatMap {
+    val liftableSyms: mutable.LinkedHashSet[Symbol] = {
+      // Definitions referred to from statements of other states...
+      val liftableStatementRefs: Iterator[Symbol] = stateIdToDirectlyReferenced.iterator.flatMap {
         case (i, syms) => syms.filter(sym => symToDefiningState(sym) != i)
-      }.toList
-      // .. and likewise for DefTrees directly referenced by other DefTrees from other states
-      val liftableRefsOfDefTrees = defSymToReferenced.toList.flatMap {
+      }
+      // ... and from the RHS of definitions in other states
+      val liftableRefsOfDefTrees = defSymToReferenced.iterator.flatMap {
         case (referee, referents) => referents.filter(sym => symToDefiningState(sym) != symToDefiningState(referee))
       }
-      // Mark these for lifting, which will follow transitive references.
-      (liftableStatementRefs ++ liftableRefsOfDefTrees).foreach(markForLift)
-      liftableMutableSet
+      mutable.LinkedHashSet.empty[Symbol] ++= liftableStatementRefs ++= liftableRefsOfDefTrees
     }
     val changer = new ChangeOwnerTraverser(currentTransformState.applySym, currentTransformState.stateMachineClass)
     liftableSyms.iterator.map(symToTree).map {
-      t =>
-        val sym = t.symbol
+      vd =>
+        val sym = vd.symbol
         changer.change(sym)
+        val isLazy = sym.isLazy
+        sym.setFlag(STABLE)
+        if (currentTransformState.exteralFsmSelfParam == NoSymbol)
+          sym.setFlag(PRIVATE | LOCAL)
 
-        val treeLifted = t match {
-          case vd@ValDef(_, _, tpt, rhs)                    =>
-            val isLazy = sym.isLazy
-            sym.setFlag(STABLE)
-            if (currentTransformState.exteralFsmSelfParam == NoSymbol)
-              sym.setFlag(PRIVATE | LOCAL)
-
-            if (isLazy) sym.resetFlag(LAZY)
-            sym.setFlag(MUTABLE)
-            sym.setName(currentTransformState.name.freshenIfNeeded(sym.name.toTermName))
-            sym.setInfo(sym.info.deconst)
-            treeCopy.ValDef(vd, Modifiers(sym.flags), sym.name, TypeTree(sym.info).setPos(t.pos), EmptyTree)
-          case dd@DefDef(_, _, tparams, vparamss, tpt, rhs) =>
-            sym.setName(currentTransformState.name.freshen(sym.name.toTermName))
-            if (currentTransformState.exteralFsmSelfParam == NoSymbol)
-              sym.setFlag(PRIVATE | LOCAL)
-            // Was `DefDef(sym, rhs)`, but this ran afoul of `ToughTypeSpec.nestedMethodWithInconsistencyTreeAndInfoParamSymbols`
-            // due to the handling of type parameter skolems in `thisMethodType` in `Namers`
-            treeCopy.DefDef(dd, Modifiers(sym.flags), sym.name, tparams, vparamss, tpt, rhs)
-          case cd@ClassDef(_, _, tparams, impl)             =>
-            val companion = companionship.companionOf(cd.symbol)
-            if (!cd.symbol.isModuleClass) {
-              sym.setName(currentTransformState.name.freshen(sym.name.toTypeName))
-              companion match {
-                case NoSymbol =>
-                case moduleClassSymbol =>
-                  moduleClassSymbol.setName(sym.name.toTypeName)
-                  // TODO rename the other lazy artifacts? Foo$lazy
-              }
-              treeCopy.ClassDef(cd, Modifiers(sym.flags), sym.name, tparams, impl)
-            } else {
-              companion match {
-                case NoSymbol    =>
-                  sym.setName(currentTransformState.name.freshen(sym.name.toTypeName))
-                  sym.setName(sym.name.toTypeName)
-                case classSymbol@_ => // will be renamed by above.
-              }
-              treeCopy.ClassDef(cd, Modifiers(sym.flags), sym.name, tparams, impl)
-            }
-          case x => throw new MatchError(x)
-        }
-        atPos(t.pos)(treeLifted)
+        if (isLazy) sym.resetFlag(LAZY)
+        sym.setFlag(MUTABLE)
+        sym.setName(currentTransformState.name.freshenIfNeeded(sym.name.toTermName))
+        sym.setInfo(sym.info.deconst)
+        atPos(vd.pos)(treeCopy.ValDef(vd, Modifiers(sym.flags), sym.name, TypeTree(sym.info).setPos(vd.pos), EmptyTree))
     }.toList
   }
 }

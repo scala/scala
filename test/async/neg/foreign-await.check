@@ -1,0 +1,4 @@
+foreign-await.scala:9: error: `value` must be enclosed in `optionally`
+    await(Future(1)) + value(Some(2))
+                       ^
+1 error

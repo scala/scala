@@ -181,6 +181,80 @@ class AnnotationDrivenAsyncTest {
 
 
   @Test
+  def testExternalFsmCapturesParam(): Unit = {
+    val code = """
+       |import scala.tools.nsc.async.{autoawait, customAsync}
+       |
+       |object Test {
+       |  def test: Any = t2("abc")
+       |  @customAsync
+       |  def t2(s: String): Any = {
+       |    val x = reverse(s)
+       |    (x, s)
+       |  }
+       |  @autoawait def reverse(a: String) = a.reverse
+       |}
+       |
+       |""".stripMargin
+    assertEquals(("cba", "abc"), run(code))
+  }
+
+  // `CustomFuture._await` isn't annotated with `@compileTimeOnly`
+  private def unannotatedAwaitErrors(asyncAnnotation: String, body: String): List[String] = {
+    val code = s"""
+       |import scala.tools.nsc.async.{autoawait, customAsync, customAsyncMember}
+       |
+       |object Test {
+       |  @$asyncAnnotation
+       |  def test: Any = {
+       |    val x = reverse("abc")
+       |    $body
+       |  }
+       |  @autoawait def reverse(a: String) = a.reverse
+       |}
+       |""".stripMargin
+    val error = Assert.assertThrows(classOf[AssertionError], () => run(code, compileOnly = true))
+    error.getMessage.linesIterator.filter(_.contains("error : ")).map(_.replaceFirst(".*error : ", "")).toList
+  }
+
+  @Test
+  def testUnannotatedAwaitInNestedDefinition(): Unit =
+    for {
+      asyncAnnotation <- List("customAsync", "customAsyncMember")
+      (body, kind) <- List(
+        "() => reverse(x)"                                             -> "nested method",
+        "def f = reverse(x); f"                                        -> "nested method",
+        "class C { def f = reverse(x) }; new C().f"                    -> "nested class",
+        "object O { def f = reverse(x) }; O.f"                         -> "nested object",
+        "val y = { def f = { def g = reverse(x); g }; f }; y"          -> "nested method",
+        "x.synchronized { reverse(x) }"                                -> "synchronized call",
+      )
+    } assertEquals(s"@$asyncAnnotation $body", List(s"_await must not be used under a $kind."), unannotatedAwaitErrors(asyncAnnotation, body))
+
+  @Test
+  def testUnannotatedAwaitOutsideAsync(): Unit =
+    for (asyncAnnotation <- List("customAsync", "customAsyncMember")) {
+      val code = s"""
+         |import scala.tools.nsc.async.{autoawait, customAsync, customAsyncMember, CustomFuture}
+         |
+         |object Test {
+         |  @$asyncAnnotation
+         |  def test: Any = {
+         |    val x = reverse("abc")
+         |    (x, reverse(x))
+         |  }
+         |  @autoawait def reverse(a: String) = a.reverse
+         |  def direct(f: CustomFuture[String]) = CustomFuture._await(f)
+         |  def nested(f: CustomFuture[String]) = {
+         |    def local = CustomFuture._await(f)
+         |    () => local + CustomFuture._await(f)
+         |  }
+         |}
+         |""".stripMargin
+      assertEquals(("cba", "abc"), run(code))
+    }
+
+  @Test
   def testLocalModule(): Unit = {
     val code = """
       |import scala.tools.nsc.async.{autoawait, customAsync}
@@ -612,6 +686,7 @@ abstract class AnnotationDrivenAsyncPlugin extends Plugin {
     lazy val awaitSym = symbolOf[CustomFuture.type].info.member(TermName("_await"))
     lazy val autoAwaitSym = symbolOf[autoawait]
     lazy val customAsyncSym = symbolOf[customAsync]
+    lazy val customAsyncMemberSym = symbolOf[customAsyncMember]
     lazy val CustomFuture_class = symbolOf[CustomFuture.type]
     lazy val CustomFuture_successful = CustomFuture_class.companionModule.info.member(TermName("_successful"))
 
@@ -627,11 +702,11 @@ abstract class AnnotationDrivenAsyncPlugin extends Plugin {
             wrapAwait
           case sel@Select(_, _) if sel.symbol.hasAnnotation(autoAwaitSym) && !(tree.tpe.isInstanceOf[MethodType] || tree.tpe.isInstanceOf[PolyType]) =>
             wrapAwait
-          case dd: DefDef if dd.symbol.hasAnnotation(customAsyncSym) =>
+          case dd: DefDef if dd.symbol.hasAnnotation(customAsyncSym) || dd.symbol.hasAnnotation(customAsyncMemberSym) =>
             deriveDefDef(dd) {
               rhs =>
                 val fsmImplName = currentUnit.freshTermName("fsm$")
-                val externalFsmMethod = true
+                val externalFsmMethod = !dd.symbol.hasAnnotation(customAsyncMemberSym)
                 @nowarn("cat=lint-missing-interpolator")
                 val name = TypeName("stateMachine$async")
                 val wrapped = if (!externalFsmMethod) {
@@ -694,7 +769,11 @@ abstract class AnnotationDrivenAsyncPlugin extends Plugin {
 // This lets us express and test async boundaries in extractor calls, which one can't do with the async/await macro.
 final class autoawait extends StaticAnnotation
 
+// The async method is passed its state machine
 final class customAsync extends StaticAnnotation
+
+// The async method is a member of its state machine
+final class customAsyncMember extends StaticAnnotation
 
 abstract class CustomFutureStateMachine extends AsyncStateMachine[CustomFuture[AnyRef], scala.util.Either[Throwable, AnyRef]] with Function1[scala.util.Either[Throwable, AnyRef], Unit] {
   private val result$async: CustomPromise[AnyRef] = new CustomPromise[AnyRef](scala.concurrent.Promise.apply[AnyRef]());
